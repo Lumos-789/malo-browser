@@ -12,7 +12,7 @@ import { runPhase0 } from "./phase0";
 import { launchApp } from "./app";
 import { launchMaloDaemon, type MaloDaemon } from "./malo";
 import { installProcessGuards } from "./process-guards";
-import { initDockPresence } from "./windows/dock-presence";
+import { applyDockIcon, initDockPresence } from "./windows/dock-presence";
 
 function debug(message: string): void {
   if (process.env.DEMO_DEBUG) console.error(`[malo-browser] ${message}`);
@@ -98,8 +98,9 @@ app.whenReady().then(async () => {
   const interactive =
     opts.mode === "stage" ||
     (opts.mode === "app" && !opts.autorun && !opts.headless && !opts.directorCheck);
-  if (process.platform === "darwin" && !interactive) {
-    app.dock?.hide();
+  if (process.platform === "darwin") {
+    applyDockIcon();
+    if (!interactive) app.dock?.hide();
   }
   try {
     if (opts.mode === "daemon") {

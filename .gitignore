@@ -5,5 +5,7 @@ evidence/
 *.log
 .DS_Store
 .agents/
+.v2c/
+.video_agent/
 
 __pycache__/

@@ -27,7 +27,8 @@ echo "==> staging ${NAME}"
 mkdir -p "$STAGE/package"
 # The bundled skill links to docs/*.md and schemas/scene.schema.json, so the
 # tarball must carry them (npm's `files` is not what stages this directory).
-cp -R index.js cordis.patch.yml package.json assets skills out docs schemas \
+# resources/ is the Dock icon that out/main reads at runtime.
+cp -R index.js cordis.patch.yml package.json assets resources skills out docs schemas \
       README.md README_CN.md CHANGELOG.md LICENSE "$STAGE/package/"
 
 echo "==> packing ${OUT}"
@@ -45,6 +46,10 @@ import('malo-browser').then((m) => {
 ")
 test -f "$VERIFY/node_modules/malo-browser/out/main/index.js" || {
   echo "out/main/index.js missing from the installed bundle" >&2
+  exit 1
+}
+test -f "$VERIFY/node_modules/malo-browser/resources/app-icon.png" || {
+  echo "resources/app-icon.png missing from the installed bundle" >&2
   exit 1
 }
 

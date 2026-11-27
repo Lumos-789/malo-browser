@@ -101,10 +101,12 @@
     "files": [
       "index.js",
       "out/**/*",
-      "package.json"
+      "package.json",
+      "resources/app-icon.png"
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
+      "icon": "resources/app-icon.png",
       "extendInfo": {
         "LSUIElement": true
       },

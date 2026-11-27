@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Dock 图标。**macOS 上 Dock 里露出的不再是 Electron 自带图标，换成马喽坐在 CRT 前的像素图标
+  （主体取自 `assets/malo-browser/icon.png`，按 macOS 图标网格重排：1024 画布、824 圆角底板，
+  `resources/app-icon.png`）。daemon 平时不在 Dock，有可见窗口亮出时带的就是它——从后台态切回 Dock
+  那一下系统会把图标重置成 app 自带的，所以每次亮出之后重设。`npm run package` 打出的 .app 用同一张图
+  做应用图标。Cmd+Tab 切换器里显示的仍是 Electron 图标：系统给切换器用的应用图标取自 app 包，
+  要有自己的 .app 才会换。
+
 ## 0.2.0
 
 一次完整 review 后的修复与补齐：运行时的稳定性、边界与 agent 工具层。含三处契约变更，见末尾。

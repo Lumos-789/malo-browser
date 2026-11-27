@@ -1,15 +1,29 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BaseWindow } from "electron";
 
-const { dockShow, dockHide, activateHandlers } = vi.hoisted(() => ({
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, readFileSync: vi.fn(actual.readFileSync) };
+});
+
+const { dockShow, dockHide, dockSetIcon, resizeIcon, activateHandlers } = vi.hoisted(() => ({
   dockShow: vi.fn(() => Promise.resolve()),
   dockHide: vi.fn(() => undefined),
+  dockSetIcon: vi.fn((_image: unknown) => undefined),
+  resizeIcon: vi.fn(function (this: { buffer: Buffer }, _options: unknown) {
+    return { buffer: this.buffer };
+  }),
   activateHandlers: [] as Array<() => void>,
 }));
 
 vi.mock("electron", () => ({
   app: {
-    dock: { show: () => dockShow(), hide: () => dockHide() },
+    dock: {
+      show: () => dockShow(),
+      hide: () => dockHide(),
+      setIcon: (image: unknown) => dockSetIcon(image),
+    },
     on: (event: string, handler: () => void) => {
       if (event === "activate") activateHandlers.push(handler);
     },
@@ -52,9 +66,13 @@ vi.mock("electron", () => ({
     setBounds = vi.fn();
   },
   ipcMain: { handle: () => undefined, removeHandler: () => undefined },
+  nativeImage: {
+    createFromBuffer: (buffer: Buffer) => ({ buffer, resize: resizeIcon }),
+  },
 }));
 
 type Modules = {
+  applyDockIcon: () => void;
   initDockPresence: (options: { dynamic: boolean }) => void;
   dockPresenceShown: (window: BaseWindow) => void;
   dockPresenceHidden: (window: BaseWindow) => void;
@@ -94,6 +112,48 @@ function makeFakeWindow(overrides: Record<string, unknown> = {}) {
 }
 
 describe("dock presence", () => {
+  it("puts the bundled app icon on the Dock", () => {
+    modules.applyDockIcon();
+
+    expect(dockSetIcon).toHaveBeenCalledTimes(1);
+    expect(resizeIcon).toHaveBeenCalledWith({ width: 512 });
+    const png = (dockSetIcon.mock.calls[0]?.[0] as { buffer: Buffer }).buffer;
+    expect(png.subarray(1, 4).toString("latin1")).toBe("PNG");
+    expect(png.readUInt32BE(16)).toBe(1024);
+    expect(png.readUInt32BE(20)).toBe(1024);
+  });
+
+  it("logs and keeps running when the icon file is missing", () => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(readFileSync).mockImplementationOnce(() => {
+      throw new Error("ENOENT: no such file or directory");
+    });
+
+    try {
+      expect(() => modules.applyDockIcon()).not.toThrow();
+      expect(dockSetIcon).not.toHaveBeenCalled();
+      expect(errorLog).toHaveBeenCalledWith(
+        "[malo-browser] 设置 Dock 图标失败：ENOENT: no such file or directory",
+      );
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
+
+  it("re-applies the icon each time the Dock icon is revealed", async () => {
+    modules.initDockPresence({ dynamic: true });
+    const window = makeFakeWindow();
+
+    modules.dockPresenceShown(window);
+    expect(dockShow).toHaveBeenCalledTimes(1);
+    expect(dockSetIcon).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(dockSetIcon).toHaveBeenCalledTimes(1));
+
+    modules.dockPresenceHidden(window);
+    modules.dockPresenceShown(window);
+    await vi.waitFor(() => expect(dockSetIcon).toHaveBeenCalledTimes(2));
+  });
+
   it("shows the Dock icon while any window is human-visible and hides it once none is left", () => {
     modules.initDockPresence({ dynamic: true });
     const first = makeFakeWindow();
