@@ -36,6 +36,9 @@ vi.mock("electron", () => ({
     }),
   },
   BaseWindow: class FakeBaseWindow {
+    static getAllWindows() {
+      return [];
+    }
     readonly listeners = new Map<string, () => void>();
     readonly contentView = { addChildView: () => undefined };
     show = vi.fn();

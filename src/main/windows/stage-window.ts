@@ -1,4 +1,5 @@
 import { BaseWindow, WebContentsView, screen } from "electron";
+import type { Display, Rectangle } from "electron";
 import type { WindowMode } from "../../shared/types";
 import type { HumanPanelState } from "../../shared/toolbar";
 import { BrowserToolbar, TOOLBAR_HEIGHT } from "./browser-toolbar";
@@ -23,6 +24,62 @@ export type StageOptions = {
   /** 人在工具条上点了完成 / 暂停 / 继续 / 停止。 */
   onHumanSignal?: (signal: HumanSignal) => void;
 };
+
+// 已经摆上台阶的窗口 → 台阶号。窗口销毁后查不到，台阶自然空出来；从没显示给人的隐藏窗口不在表里。
+const slots = new WeakMap<BaseWindow, number>();
+
+function nextSlot(): number {
+  const taken = new Set<number>();
+  for (const window of BaseWindow.getAllWindows()) {
+    const slot = slots.get(window);
+    if (slot !== undefined) taken.add(slot);
+  }
+  let slot = 0;
+  while (taken.has(slot)) slot += 1;
+  return slot;
+}
+
+/** 给人看的窗口优先落在副屏——主屏留给人手头的活；只有一块屏时才用主屏。 */
+function humanDisplay(): Display {
+  const primary = screen.getPrimaryDisplay();
+  return screen.getAllDisplays().find((display) => display.id !== primary.id) ?? primary;
+}
+
+/** 一个轴：正中离工作区边多远、每级错开多少、往右下 / 左上各放得下几级。 */
+type CascadeAxis = { centre: number; step: number; down: number; up: number };
+
+function cascadeAxis(available: number, size: number): CascadeAxis {
+  const slack = Math.max(0, available - size);
+  const centre = Math.round(slack / 2);
+  const step = Math.min(TOOLBAR_HEIGHT, slack - centre, centre);
+  const levels = (room: number) => (step > 0 ? Math.floor(room / step) : 0);
+  return { centre, step, down: levels(slack - centre), up: levels(centre) };
+}
+
+/**
+ * 层叠摆放。0 号位在工作区正中，之后沿对角线向右下逐级错开（每级露出下面窗口的标题栏和大半条工具条），
+ * 右下放不下再往左上，哪一级都不出工作区。空隙不足一级标准步长就按空隙缩小步长，没有空隙的轴不错开；
+ * 台阶占满后从头叠回去。
+ */
+export function cascadePosition(
+  workArea: Rectangle,
+  size: Pick<Rectangle, "width" | "height">,
+  slot: number,
+): { x: number; y: number } {
+  const across = cascadeAxis(workArea.width, size.width);
+  const downScreen = cascadeAxis(workArea.height, size.height);
+  const down = Math.max(across.down, downScreen.down);
+  const up = Math.max(across.up, downScreen.up);
+  const index = slot % (1 + down + up);
+  const direction = index === 0 ? 0 : index <= down ? 1 : -1;
+  const level = index === 0 ? 0 : index <= down ? index : index - down;
+  const shift = ({ down, up, step }: CascadeAxis) =>
+    direction * Math.min(level, direction < 0 ? up : down) * step;
+  return {
+    x: workArea.x + across.centre + shift(across),
+    y: workArea.y + downScreen.centre + shift(downScreen),
+  };
+}
 
 export class StageWindow {
   readonly view: WebContentsView;
@@ -144,15 +201,13 @@ export class StageWindow {
   showForHuman(mode: "inactive" | "focused"): void {
     this.ensureToolbar();
     const window = this.ensureWindow();
-    // 每个窗口只在第一次显示时摆到工作区正中；之后位置归人管（拖动过的不被拉回来）。
+    // 只在第一次显示时摆到副屏层叠的空台阶上（第一个窗口就是那块屏工作区的正中）；之后位置归人管（拖动过的不被拉回来）。
     if (!this.placed) {
-      const { x, y, width, height } = screen.getPrimaryDisplay().workArea;
-      const bounds = window.getBounds();
-      window.setPosition(
-        x + Math.max(0, Math.round((width - bounds.width) / 2)),
-        y + Math.max(0, Math.round((height - bounds.height) / 2)),
-        false,
-      );
+      const slot = nextSlot();
+      const { width, height } = window.getBounds();
+      const at = cascadePosition(humanDisplay().workArea, { width, height }, slot);
+      window.setPosition(at.x, at.y, false);
+      slots.set(window, slot);
       this.placed = true;
     }
     this.show(mode);

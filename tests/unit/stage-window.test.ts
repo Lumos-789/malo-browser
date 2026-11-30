@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StageWindow } from "../../src/main/windows/stage-window";
+import { StageWindow, cascadePosition } from "../../src/main/windows/stage-window";
 
 type Bounds = { x: number; y: number; width: number; height: number };
 type FakeToolbar = { page: unknown; view: { bounds: Bounds | null }; destroyed: boolean };
@@ -22,6 +22,11 @@ const fake = vi.hoisted(() => {
     shownInactive = 0;
     hidden = 0;
     destroyed = false;
+
+    // 关掉的窗口不再出现在 Electron 的窗口列表里
+    static getAllWindows() {
+      return FakeWindow.instances.filter((window) => !window.destroyed);
+    }
 
     constructor(options: { width: number; height: number }) {
       this.content = { width: options.width, height: options.height };
@@ -111,15 +116,17 @@ const fake = vi.hoisted(() => {
   }
 
   const toolbars: FakeToolbar[] = [];  const workArea = { x: 0, y: 25, width: 1512, height: 900 };
-  return { FakeWindow, FakeView, FakePage, toolbars, workArea };
+  // 主屏之外接着的屏；默认只有主屏
+  const displays: Array<{ id: number; workArea: Bounds }> = [];
+  return { FakeWindow, FakeView, FakePage, toolbars, workArea, displays };
 });
 
 vi.mock("electron", () => ({
   BaseWindow: fake.FakeWindow,
   WebContentsView: fake.FakeView,
   screen: {
-    getPrimaryDisplay: () => ({ workArea: fake.workArea }),
-    getAllDisplays: () => [],
+    getPrimaryDisplay: () => ({ id: 1, workArea: fake.workArea }),
+    getAllDisplays: () => fake.displays,
   },
 }));
 
@@ -166,6 +173,7 @@ afterEach(() => {
   fake.FakeWindow.instances = [];
   fake.FakeView.instances = [];
   fake.toolbars.length = 0;
+  fake.displays.length = 0;
   vi.clearAllMocks();
 });
 
@@ -300,5 +308,139 @@ describe("StageWindow window lifecycle", () => {
 
     expect(() => stage.close()).not.toThrow();
     expect(windowOf(stage).isDestroyed()).toBe(true);
+  });
+});
+
+describe("StageWindow cascade placement", () => {
+  const positionOf = (stage: StageWindow) => windowOf(stage).position;
+
+  it("opens the windows on a secondary display when there is one, leaving the primary free", () => {
+    fake.displays = [
+      { id: 1, workArea: fake.workArea },
+      { id: 2, workArea: { x: 1114, y: -1080, width: 1920, height: 1080 } },
+    ];
+    const first = hiddenStage();
+    const second = hiddenStage();
+
+    first.showForHuman("inactive");
+    second.showForHuman("inactive");
+
+    expect([first, second].map(positionOf)).toEqual([
+      { x: 1624, y: -862 },
+      { x: 1668, y: -818 },
+    ]);
+  });
+
+  it("stacks each newly shown window one step down-right of the ones already showing", () => {
+    const first = hiddenStage();
+    const second = hiddenStage();
+    const third = hiddenStage();
+
+    first.showForHuman("inactive");
+    second.showForHuman("inactive");
+    third.showForHuman("inactive");
+
+    expect([first, second, third].map(positionOf)).toEqual([
+      { x: 306, y: 153 },
+      { x: 350, y: 197 },
+      { x: 394, y: 241 },
+    ]);
+  });
+
+  it("hands a freed step to the next window instead of opening a fresh one", () => {
+    const first = hiddenStage();
+    const second = hiddenStage();
+    const third = hiddenStage();
+    [first, second, third].forEach((stage) => stage.showForHuman("inactive"));
+
+    second.close();
+    const fourth = hiddenStage();
+    fourth.showForHuman("inactive");
+
+    expect(positionOf(fourth)).toEqual({ x: 350, y: 197 });
+  });
+
+  it("brings a window the human closed back on the first free step", () => {
+    const first = hiddenStage();
+    const reshowing = hiddenStage(vi.fn());
+    first.showForHuman("inactive");
+    reshowing.showForHuman("inactive");
+
+    windowOf(reshowing).close();
+    reshowing.showForHuman("inactive");
+
+    expect(positionOf(reshowing)).toEqual({ x: 350, y: 197 });
+  });
+
+  it("keeps hidden sessions that were never shown out of the cascade", () => {
+    hiddenStage();
+    hiddenStage();
+    const shown = hiddenStage();
+
+    shown.showForHuman("inactive");
+
+    expect(positionOf(shown)).toEqual({ x: 306, y: 153 });
+  });
+
+  it("lets a shown-then-hidden window keep its step", () => {
+    const first = hiddenStage();
+    first.showForHuman("inactive");
+    first.hide();
+    const second = hiddenStage();
+    second.showForHuman("inactive");
+
+    expect(positionOf(second)).toEqual({ x: 350, y: 197 });
+
+    first.showForHuman("inactive");
+    expect(windowOf(first).positions).toEqual([[306, 153]]);
+  });
+});
+
+describe("cascadePosition", () => {
+  const workArea = { x: 0, y: 25, width: 1512, height: 900 };
+
+  it("walks down-right, then up-left, stays inside the work area and wraps once every step is taken", () => {
+    const size = { width: 900, height: 644 };
+    const spots = Array.from({ length: 14 }, (_, slot) => cascadePosition(workArea, size, slot));
+
+    // 横向放得下 6 级、纵向只有 2 级：先走完右下，再走左上
+    expect(spots.slice(0, 8)).toEqual([
+      { x: 306, y: 153 },
+      { x: 350, y: 197 },
+      { x: 394, y: 241 },
+      { x: 438, y: 241 },
+      { x: 482, y: 241 },
+      { x: 526, y: 241 },
+      { x: 570, y: 241 },
+      { x: 262, y: 109 },
+    ]);
+    expect(new Set(spots.slice(0, 13).map((spot) => `${spot.x},${spot.y}`)).size).toBe(13);
+    expect(spots[13]).toEqual(spots[0]);
+    for (const spot of spots) {
+      expect(spot.x).toBeGreaterThanOrEqual(workArea.x);
+      expect(spot.x + size.width).toBeLessThanOrEqual(workArea.x + workArea.width);
+      expect(spot.y).toBeGreaterThanOrEqual(workArea.y);
+      expect(spot.y + size.height).toBeLessThanOrEqual(workArea.y + workArea.height);
+    }
+  });
+
+  it("shrinks the step and skips an axis when the window nearly fills the work area", () => {
+    // 窗口比工作区还高、横向只剩 72：只能左右各借 36
+    const tight = { x: 0, y: 33, width: 1512, height: 884 };
+    const size = { width: 1440, height: 944 };
+
+    expect([0, 1, 2, 3].map((slot) => cascadePosition(tight, size, slot))).toEqual([
+      { x: 36, y: 33 },
+      { x: 72, y: 33 },
+      { x: 0, y: 33 },
+      { x: 36, y: 33 },
+    ]);
+  });
+
+  it("leaves a window with no slack at all on the work area origin", () => {
+    expect(cascadePosition({ x: 0, y: 33, width: 1440, height: 800 }, { width: 1440, height: 944 }, 4)).toEqual({
+      x: 0,
+      y: 33,
+    });
   });
 });
