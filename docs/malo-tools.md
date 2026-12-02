@@ -122,11 +122,11 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
 
 ## 人工交接
 
-登录墙、扫码、人机校验不该让 agent 硬碰。`watch` 把真实页面显示给人（不抢焦点），工具条上的人机交接按钮
+登录墙、扫码、人机校验不该让 agent 硬碰。`watch` 把真实页面显示给人（不抢焦点），右键菜单里的人机交接项
 让人的结论能直接传回 agent，`login` 负责登录这一种交接。
 
 ```bash
-# 把窗口显示给人；之后 agent 用 wait_for human 等人点「完成」
+# 把窗口显示给人；之后 agent 用 wait_for human 等人在窗口里右键选「完成」
 curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/watch \
   -H "x-malo-lease-token: $LEASE_TOKEN" -H "x-malo-session-token: $SESSION_TOKEN" \
   -H "content-type: application/json" -d '{"show":true}'
@@ -147,15 +147,18 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/wait_for \
 
 ### 工具条
 
-地址栏（只接受 http/https，回车跳转）、后退、前进、刷新，右侧是三个交接按钮：
+窗口只有原生标题栏，没有网页工具条——每个可见窗口因此少养一个约 80 MB 的渲染进程。标题实时显示
+「[人机状态] 页面标题 — 地址」，人暂停时是「[已暂停] 回测对话 — 页面地址」这样的样子。在页面上**右键**弹出菜单：最上面是
+三个交接项，其后是后退 / 前进 / 重新加载，最后是系统的剪切 / 复制 / 粘贴 / 全选。没有地址栏，导航交给
+agent 的 `navigate`。
 
-| 按钮 | 含义 | 对 agent 的影响 |
+| 菜单项 | 含义 | 对 agent 的影响 |
 |---|---|---|
-| 完成 | 「我做完了，可以继续」 | `wait_for human` 与 `login(mode=watch)` 取走这个信号后返回；取走即清零，下一轮交接还能再点 |
+| 完成（点过显示「已完成」） | 「我做完了，可以继续」 | `wait_for human` 与 `login(mode=watch)` 取走这个信号后返回；取走即清零，下一轮交接还能再点 |
 | 暂停 / 继续 | 暂停期间先别动页面 | 暂停期间动作类工具返回 409 `E_PAUSED_BY_HUMAN`；观察、截图、读取类不受影响；点「继续」恢复 |
-| 停止 | 到此为止 | 终态：之后动作类工具返回 409 `E_STOPPED_BY_HUMAN`，不再接受任何信号；agent 收尾并关闭会话 |
+| 停止 | 到此为止 | 终态：三个交接项全部变灰，之后动作类工具返回 409 `E_STOPPED_BY_HUMAN`，不再接受任何信号；agent 收尾并关闭会话 |
 
-session 摘要带 `human: { done, paused, stopped }`，工具条随状态同步（按钮可用性、暂停与继续的切换）。
+session 摘要带 `human: { done, paused, stopped }`，标题与菜单随状态同步（可用性、暂停与继续的切换）。
 `navigate`、`actions`、`login` 与全部动作类工具都受暂停 / 停止约束；`wait_for` 与 `sleep` 不动页面，不受约束。
 
 ### login
@@ -172,7 +175,7 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/login \
 ```
 
 - `password` 模式自动识别用户名、密码和提交按钮，可用 `username_selector`、`password_selector`、`submit_selector` 覆盖。
-- `watch` 模式只把窗口显示给人，等结论。`reason` 为 `human_done` 表示人在工具条上点了「完成」——扫码、
+- `watch` 模式只把窗口显示给人，等结论。`reason` 为 `human_done` 表示人在右键菜单里点了「完成」——扫码、
   验证码这类页面没法自己判定的登录，由人给结论。
 - 页面自己判定成功时 `reason=success`：给了 `success_selector` 就只看它，给了 `success_url_contains`
   就只看 URL，两者都没给才退回「密码框消失 / URL 变化 / 页面出现退出登录等文本」的启发式。

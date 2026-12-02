@@ -93,7 +93,7 @@ The default recording shows no window, takes no focus and claims no Dock icon on
 | `npx electron . --mode=stage --window-mode=inactive` | visible Stage for manual browsing |
 | `npm run daemon` | malo-browser broker daemon handing out leases to agents |
 | `npm run smoke:malo -- <broker.json> <fixture-url>` | real multi-agent / multi-session path |
-| `npm run smoke:toolbar` | hidden check of the handoff toolbar (preload, Enter navigation, address sync, back, page viewport) |
+| `npm run smoke:toolbar` | hidden check of the native handoff toolbar (title sync, right-click menu, human signals, back / forward / reload, zero extra renderer) |
 | `npm run smoke:control -- report-review` | against a running control API: load scene -> record -> verify evidence |
 | `npm run package` | package an unpacked app under `dist/` (Apple Silicon: `dist/mac-arm64/Malo Browser.app`) |
 | `./scripts/run-phase0.sh` | Phase 0 primary evidence run (hidden + inactive) |
@@ -151,10 +151,14 @@ profiles: [docs/malo-browser.md](docs/malo-browser.md); the 27 session tools:
 
 Parallel work is the normal case. A lease belongs to one client process: the Python client
 sends a per-process `holder` and renews the lease from a background thread, so processes
-that share an `agent_id` never release each other's sessions. A lease with a request still
-running does not expire, and a session with an operation in flight or a window shown to a
-human is never idle-reaped. Closing a session destroys its page at once; the daemon never
-exits because of an exception in one session.
+that share an `agent_id` never release each other's sessions. It also sends its own pid as
+`holder_pid`: when that process exits (crash, kill, a forgotten `release`), the daemon
+releases the lease together with its windows within a few seconds instead of waiting for the
+TTL or the 30-minute grace of a window shown to a human. A pid the daemon cannot see (a
+client in another pid namespace) is not tracked and that lease falls back to the TTL. A
+lease with a request still running does not expire, and a session with an operation in
+flight or a window shown to a human is never idle-reaped. Closing a session destroys its
+page at once; the daemon never exits because of an exception in one session.
 
 A session needs both the lease token and its own session token; a session token from
 session A cannot read session B (401). `width` / `height` are the page viewport. Sessions
@@ -175,7 +179,9 @@ kernel boundary.
   real chain against it and stops it (fixture server needed:
   `python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`). A broker.json
   path as the first argument uses a daemon that is already running instead.
-- `npm run smoke:toolbar` builds and drives the handoff toolbar in a hidden window.
+- `npm run smoke:toolbar` builds and drives the native handoff toolbar (title, right-click
+  menu, human signals) in hidden windows; it reports whether the right-click path ran as
+  real input or fell back to a dispatched event (the screen may be locked).
 - `npm run smoke:control -- report-review` talks to an already running control API; set
   `DEMO_CONTROL_URL` (default `http://127.0.0.1:7317`) and `DEMO_CONTROL_TOKEN` from
   `<out>/control.json`.
@@ -446,11 +452,12 @@ failures stay 5xx. Since 0.1.2 a failed `assert` is this 200 verdict; it used to
 
 Logins, QR codes and human checks should not be brute-forced by an agent. `watch` and
 `login` make "human takes over once, agent gets control back" a contract: the window
-appears with `showInactive` by default (no keyboard focus, no Space switch) and has a
-native title bar and a browser toolbar — back, forward, reload and an address bar that
-accepts only http/https — with three buttons on its right: 完成 (Done), 暂停 / 继续
-(Pause / Resume) and 停止 (Stop). Done is what `wait_for {"human":true}` and a watch-mode
-`login` wait for. Pause and stop make every page-changing tool answer 409 until the human
+appears with `showInactive` by default (no keyboard focus, no Space switch) and has only a
+native title bar: it shows the human state, the page title and its http(s) address.
+Right-clicking the page opens the handoff menu — 完成 (Done), 暂停 / 继续 (Pause / Resume)
+and 停止 (Stop) on top, then back / forward / reload, then the system's cut / copy / paste /
+select all. There is no address bar; the agent navigates. Done is what `wait_for
+{"human":true}` and a watch-mode `login` wait for. Pause and stop make every page-changing tool answer 409 until the human
 resumes or the agent closes the session, while observation tools keep working. `focus:
 true` is refused unless the daemon was started with `--allow-focus`; a human who wants
 the window in front clicks it or its Dock icon. Credentials live only in that call's
@@ -492,7 +499,7 @@ scripts/
   run-phase0.sh      # primary evidence reproduction
   malo-smoke.mjs     # multi-agent / multi-session daemon smoke
   control-smoke.mjs  # control API: load -> record -> evidence
-  toolbar-smoke.mjs  # handoff toolbar (hidden StageWindow)
+  toolbar-smoke.mjs  # native handoff toolbar: title, right-click menu, human signals
   malo-web-probe.mjs # site compatibility probe (captures + screenshots)
   compare.cjs        # SSIM comparison between two videos
 tests/unit/           # vitest: daemon, leases, sessions, tools, window and toolbar wiring
@@ -597,7 +604,10 @@ tests/python/         # offline tests for the Python client
 - 0.1.x contract change: `assert` failures are HTTP 200 with `result.ok: false`, not
   HTTP 500. 0.2.0 contract changes: `snapshot`'s `interactive[].rect` x/y is the element
   center (it used to be the top-left corner), login import requires `domains`, and
-  `focus: true` needs `--allow-focus`.
+  `focus: true` needs `--allow-focus`. 0.3.0: `POST /v1/leases` takes an optional
+  `holder_pid` and the daemon releases such a lease seconds after that process exits
+  (feature `lease.holder_exit`); the handoff window has no address bar any more —
+  完成 / 暂停 / 停止 live in its right-click menu.
 
 ## License
 

@@ -85,8 +85,8 @@ async function startBrokerHarness(): Promise<{
 }> {
   const manager = new LeaseManager(60_000);
   let lease: MaloLease | null = null;
-  const createLease = vi.fn(async (agentId: string, holderId: string | null) => {
-    const record = manager.create(agentId, 7411, Date.now(), holderId);
+  const createLease = vi.fn(async (agentId: string, holderId: string | null, holderPid: number | null) => {
+    const record = manager.create(agentId, 7411, Date.now(), holderId, holderPid);
     lease = {
       lease_id: record.id,
       agent_id: record.agentId,
@@ -142,7 +142,7 @@ async function startBrokerHarness(): Promise<{
 }
 
 describe("broker server", () => {
-  it("passes the holder through and rejects malformed ones", async () => {
+  it("passes the holder and its pid through and rejects malformed ones", async () => {
     const harness = await startBrokerHarness();
     const create = (body: Record<string, unknown>) =>
       request(harness.server.port, {
@@ -152,18 +152,23 @@ describe("broker server", () => {
         body: JSON.stringify(body),
       });
 
-    expect((await create({ agent_id: "agent-a", holder: "proc-1" })).status).toBe(201);
-    // 不带 holder = 旧客户端：沿用只按 agent 名复用，不能报错
+    expect((await create({ agent_id: "agent-a", holder: "proc-1", holder_pid: 4242 })).status).toBe(201);
+    // 不带 holder / holder_pid = 旧客户端：沿用只按 agent 名复用、按 TTL 回收，不能报错
     expect((await create({ agent_id: "agent-a" })).status).toBe(201);
     expect(harness.createLease.mock.calls).toEqual([
-      ["agent-a", "proc-1"],
-      ["agent-a", null],
+      ["agent-a", "proc-1", 4242],
+      ["agent-a", null, null],
     ]);
 
     for (const holder of ["", "   ", 42, "x".repeat(129)]) {
       const bad = await create({ agent_id: "agent-a", holder });
       expect(bad.status).toBe(400);
       expect(JSON.parse(bad.body).error.message).toContain("holder");
+    }
+    for (const holder_pid of [0, -1, 1.5, "4242", Number.MAX_SAFE_INTEGER + 2]) {
+      const bad = await create({ agent_id: "agent-a", holder_pid });
+      expect(bad.status).toBe(400);
+      expect(JSON.parse(bad.body).error.message).toContain("holder_pid");
     }
     expect(harness.createLease).toHaveBeenCalledTimes(2);
   });

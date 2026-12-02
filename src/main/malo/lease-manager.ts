@@ -9,12 +9,24 @@ export type LeaseRecord = {
    * null = 没带持有者的旧客户端，只按 agent 名复用（也不接管带持有者的租约）。
    */
   holderId: string | null;
+  /** 持有者进程 PID（可选）。daemon 定期探测，进程退出后立即回收租约与窗口。 */
+  holderPid: number | null;
   port: number;
   token: string;
   createdAtMs: number;
   expiresAtMs: number;
   lastHeartbeatMs: number;
 };
+
+/** 探测进程是否还在。无权探测（EPERM）按活着算：拿不准时宁可晚回收，交给 TTL。 */
+export function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
 
 export class LeaseManager {
   private readonly leases = new Map<string, LeaseRecord>();
@@ -30,6 +42,7 @@ export class LeaseManager {
     port: number,
     now = Date.now(),
     holderId: string | null = null,
+    holderPid: number | null = null,
   ): LeaseRecord {
     const normalized = agentId.trim();
     if (normalized === "") throw new Error("agent_id 不能为空");
@@ -37,6 +50,7 @@ export class LeaseManager {
       id: `lease-${crypto.randomUUID()}`,
       agentId: normalized,
       holderId,
+      holderPid,
       port,
       token: crypto.randomBytes(32).toString("hex"),
       createdAtMs: now,
@@ -73,6 +87,28 @@ export class LeaseManager {
     const lease = this.leases.get(id);
     if (lease) this.leases.delete(id);
     return lease;
+  }
+
+  /**
+   * 同一持有者换了进程还在用这份租约（带持有者重启的客户端）：跟到新进程。
+   * 不跟的话，回收器下次探测仍看旧 pid，会把活着的客户端当成已退出回收掉。
+   */
+  reattachHolder(id: string, holderPid: number | null): LeaseRecord {
+    const lease = this.require(id);
+    lease.holderPid = holderPid;
+    return lease;
+  }
+
+  /** 回收持有者进程已退出的租约，不等 TTL、不给可见窗口宽限。 */
+  reapDeadHolders(isAlive: (pid: number) => boolean): LeaseRecord[] {
+    const dead: LeaseRecord[] = [];
+    for (const lease of this.leases.values()) {
+      if (lease.holderPid !== null && !isAlive(lease.holderPid)) {
+        dead.push(lease);
+      }
+    }
+    for (const lease of dead) this.leases.delete(lease.id);
+    return dead;
   }
 
   /**

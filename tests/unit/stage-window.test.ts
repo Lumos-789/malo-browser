@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { StageWindow, cascadePosition } from "../../src/main/windows/stage-window";
 
 type Bounds = { x: number; y: number; width: number; height: number };
-type FakeToolbar = { page: unknown; view: { bounds: Bounds | null }; destroyed: boolean };
+type FakeToolbar = { page: unknown; windows: unknown[]; destroyed: boolean };
 
 // vi.mock 的工厂在模块求值时执行，早于测试文件顶层语句，所以假实现放在 vi.hoisted 里
 const fake = vi.hoisted(() => {
@@ -131,14 +131,16 @@ vi.mock("electron", () => ({
 }));
 
 vi.mock("../../src/main/windows/browser-toolbar", () => ({
-  TOOLBAR_HEIGHT: 44,
   BrowserToolbar: class {
-    readonly view = new fake.FakeView();
+    readonly windows: unknown[];
     destroyed = false;
-    constructor(readonly page: unknown) {
+    constructor(readonly page: unknown, options: { window?: unknown } = {}) {
+      this.windows = options.window ? [options.window] : [];
       fake.toolbars.push(this);
     }
-    layout() {}
+    attachWindow(window: unknown) {
+      this.windows.push(window);
+    }
     destroy() {
       this.destroyed = true;
     }
@@ -167,7 +169,8 @@ const hiddenStage = (onWindowClosed?: () => void) =>
     onWindowClosed,
   });
 
-const PAGE_AT = { x: 0, y: 44, width: 900, height: 600 };
+// 工具条是原生标题栏 + 右键菜单：页面视口占满窗口内容区
+const PAGE_AT = { x: 0, y: 0, width: 900, height: 600 };
 
 afterEach(() => {
   fake.FakeWindow.instances = [];
@@ -184,14 +187,15 @@ describe("StageWindow window lifecycle", () => {
 
     expect(stage.toolbar).toBeNull();
     expect(window.contentView.children).toEqual([stage.view]);
-    expect(viewOf(stage.view).bounds).toEqual({ x: 0, y: 0, width: 900, height: 600 });
+    expect(viewOf(stage.view).bounds).toEqual(PAGE_AT);
 
     stage.showForHuman("inactive");
-    const toolbar = toolbarOf(stage);
-    // 页面视口不变：长出来的是工具条，窗口内容区多出 44
-    expect(window.getContentBounds()).toEqual({ width: 900, height: 644 });
+    // 工具条不往窗口里加视图：整个舞台自始至终只有页面这一个 WebContentsView（零额外渲染进程）
+    expect(fake.FakeView.instances).toHaveLength(1);
+    expect(window.contentView.children).toEqual([stage.view]);
+    expect(window.getContentBounds()).toEqual({ width: 900, height: 600 });
     expect(viewOf(stage.view).bounds).toEqual(PAGE_AT);
-    expect(window.contentView.children).toEqual([stage.view, toolbar.view]);
+    expect(toolbarOf(stage).windows).toEqual([window]);
     expect(window.shownInactive).toBe(1);
     expect(window.shown).toBe(0);
   });
@@ -201,7 +205,7 @@ describe("StageWindow window lifecycle", () => {
     const window = windowOf(stage);
 
     stage.showForHuman("inactive");
-    expect(window.positions).toEqual([[306, 153]]);
+    expect(window.positions).toEqual([[306, 175]]);
     window.setPosition(50, 60);
 
     stage.showForHuman("inactive");
@@ -209,7 +213,7 @@ describe("StageWindow window lifecycle", () => {
     stage.showForHuman("inactive");
 
     expect(window.positions).toEqual([
-      [306, 153],
+      [306, 175],
       [50, 60],
     ]);
   });
@@ -229,13 +233,14 @@ describe("StageWindow window lifecycle", () => {
     expect(second).not.toBe(first);
     expect(second.isDestroyed()).toBe(false);
     expect(stage.isVisible()).toBe(false);
-    // 同一个页面视图和工具条被挂到新窗口上，页面视口原样保留
+    // 同一个页面视图被挂到新窗口上，页面视口原样保留；工具条跟着换到新窗口
     expect(stage.view).toBe(page);
-    expect(second.contentView.children).toEqual([page, toolbar.view]);
+    expect(second.contentView.children).toEqual([page]);
     expect(viewOf(page).bounds).toEqual(PAGE_AT);
+    expect(toolbar.windows).toEqual([first, second]);
 
     stage.showForHuman("inactive");
-    expect(second.positions).toEqual([[306, 153]]);
+    expect(second.positions).toEqual([[306, 175]]);
     expect(second.shownInactive).toBe(1);
     expect(toolbarOf(stage)).toBe(toolbar);
   });
@@ -272,7 +277,8 @@ describe("StageWindow window lifecycle", () => {
     const stage = new StageWindow({ width: 900, height: 600, showMode: "inactive", toolbar: true });
     const window = windowOf(stage);
     expect(stage.toolbar).not.toBeNull();
-    expect(window.getContentBounds()).toEqual({ width: 900, height: 644 });
+    expect(toolbarOf(stage).windows).toEqual([window]);
+    expect(window.getContentBounds()).toEqual({ width: 900, height: 600 });
     expect(window.shownInactive).toBe(1);
   });
 
@@ -326,8 +332,8 @@ describe("StageWindow cascade placement", () => {
     second.showForHuman("inactive");
 
     expect([first, second].map(positionOf)).toEqual([
-      { x: 1624, y: -862 },
-      { x: 1668, y: -818 },
+      { x: 1624, y: -840 },
+      { x: 1668, y: -796 },
     ]);
   });
 
@@ -341,9 +347,9 @@ describe("StageWindow cascade placement", () => {
     third.showForHuman("inactive");
 
     expect([first, second, third].map(positionOf)).toEqual([
-      { x: 306, y: 153 },
-      { x: 350, y: 197 },
-      { x: 394, y: 241 },
+      { x: 306, y: 175 },
+      { x: 350, y: 219 },
+      { x: 394, y: 263 },
     ]);
   });
 
@@ -357,7 +363,7 @@ describe("StageWindow cascade placement", () => {
     const fourth = hiddenStage();
     fourth.showForHuman("inactive");
 
-    expect(positionOf(fourth)).toEqual({ x: 350, y: 197 });
+    expect(positionOf(fourth)).toEqual({ x: 350, y: 219 });
   });
 
   it("brings a window the human closed back on the first free step", () => {
@@ -369,7 +375,7 @@ describe("StageWindow cascade placement", () => {
     windowOf(reshowing).close();
     reshowing.showForHuman("inactive");
 
-    expect(positionOf(reshowing)).toEqual({ x: 350, y: 197 });
+    expect(positionOf(reshowing)).toEqual({ x: 350, y: 219 });
   });
 
   it("keeps hidden sessions that were never shown out of the cascade", () => {
@@ -379,7 +385,7 @@ describe("StageWindow cascade placement", () => {
 
     shown.showForHuman("inactive");
 
-    expect(positionOf(shown)).toEqual({ x: 306, y: 153 });
+    expect(positionOf(shown)).toEqual({ x: 306, y: 175 });
   });
 
   it("lets a shown-then-hidden window keep its step", () => {
@@ -389,10 +395,10 @@ describe("StageWindow cascade placement", () => {
     const second = hiddenStage();
     second.showForHuman("inactive");
 
-    expect(positionOf(second)).toEqual({ x: 350, y: 197 });
+    expect(positionOf(second)).toEqual({ x: 350, y: 219 });
 
     first.showForHuman("inactive");
-    expect(windowOf(first).positions).toEqual([[306, 153]]);
+    expect(windowOf(first).positions).toEqual([[306, 175]]);
   });
 });
 

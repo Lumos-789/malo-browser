@@ -2,7 +2,7 @@ import { BaseWindow, WebContentsView, screen } from "electron";
 import type { Display, Rectangle } from "electron";
 import type { WindowMode } from "../../shared/types";
 import type { HumanPanelState } from "../../shared/toolbar";
-import { BrowserToolbar, TOOLBAR_HEIGHT } from "./browser-toolbar";
+import { BrowserToolbar } from "./browser-toolbar";
 import { dockPresenceHidden, dockPresenceShown } from "./dock-presence";
 import type { HumanSignal } from "../malo/human-signals";
 
@@ -21,12 +21,15 @@ export type StageOptions = {
    * 接着托管同一个页面视图：会话不随窗口结束，下次显示时页面原样还在。
    */
   onWindowClosed?: () => void;
-  /** 人在工具条上点了完成 / 暂停 / 继续 / 停止。 */
+  /** 人在右键菜单里点了完成 / 暂停 / 继续 / 停止。 */
   onHumanSignal?: (signal: HumanSignal) => void;
 };
 
 // 已经摆上台阶的窗口 → 台阶号。窗口销毁后查不到，台阶自然空出来；从没显示给人的隐藏窗口不在表里。
 const slots = new WeakMap<BaseWindow, number>();
+
+// 层叠时每级错开的距离：够露出下面窗口的标题栏（地址与人机状态都在标题里）
+const CASCADE_STEP = 44;
 
 function nextSlot(): number {
   const taken = new Set<number>();
@@ -51,13 +54,13 @@ type CascadeAxis = { centre: number; step: number; down: number; up: number };
 function cascadeAxis(available: number, size: number): CascadeAxis {
   const slack = Math.max(0, available - size);
   const centre = Math.round(slack / 2);
-  const step = Math.min(TOOLBAR_HEIGHT, slack - centre, centre);
+  const step = Math.min(CASCADE_STEP, slack - centre, centre);
   const levels = (room: number) => (step > 0 ? Math.floor(room / step) : 0);
   return { centre, step, down: levels(slack - centre), up: levels(centre) };
 }
 
 /**
- * 层叠摆放。0 号位在工作区正中，之后沿对角线向右下逐级错开（每级露出下面窗口的标题栏和大半条工具条），
+ * 层叠摆放。0 号位在工作区正中，之后沿对角线向右下逐级错开（每级露出下面窗口的标题栏），
  * 右下放不下再往左上，哪一级都不出工作区。空隙不足一级标准步长就按空隙缩小步长，没有空隙的轴不错开；
  * 台阶占满后从头叠回去。
  */
@@ -114,7 +117,7 @@ export class StageWindow {
     if (options.fullscreen) this.host.setFullScreen(true);
   }
 
-  // width/height are the page viewport; the window adds the toolbar height on top.
+  // width/height are the page viewport; the window content area is exactly that size.
   get window(): BaseWindow {
     return this.host;
   }
@@ -123,14 +126,10 @@ export class StageWindow {
     return this.bar;
   }
 
-  private get toolbarHeight(): number {
-    return this.bar ? TOOLBAR_HEIGHT : 0;
-  }
-
   private createWindow(): BaseWindow {
     const window = new BaseWindow({
       width: this.pageWidth,
-      height: this.pageHeight + this.toolbarHeight,
+      height: this.pageHeight,
       useContentSize: true,
       show: false,
       frame: this.options.frame !== false,
@@ -138,7 +137,6 @@ export class StageWindow {
       title: this.options.title ?? "Demo Stage",
     });
     window.contentView.addChildView(this.view);
-    if (this.bar) window.contentView.addChildView(this.bar.view);
     window.on("resize", this.layout);
     window.on("closed", this.onClosed);
     return window;
@@ -157,6 +155,7 @@ export class StageWindow {
       return;
     }
     this.host = this.createWindow();
+    this.bar?.attachWindow(this.host);
     this.placed = false;
     this.layout();
     this.options.onWindowClosed();
@@ -166,25 +165,24 @@ export class StageWindow {
     if (!this.host.isDestroyed()) return this.host;
     if (!this.pageAlive()) throw new Error("stage 的页面已销毁，无法再创建窗口托管它");
     this.host = this.createWindow();
+    this.bar?.attachWindow(this.host);
     this.layout();
     return this.host;
   }
 
-  /** 把人机状态同步到工具条（按钮可用性、暂停/继续）。 */
+  /** 把人机状态同步到窗口标题与右键菜单（按钮可用性、暂停/继续）。 */
   setHumanState(state: HumanPanelState): void {
     this.bar?.setHuman(state);
   }
 
-  /** 工具条按需创建：agent 驱动的隐藏会话不为它多养一个渲染进程。 */
+  /** 工具条按需创建：agent 驱动的隐藏会话不装标题同步与右键菜单。 */
   ensureToolbar(): BrowserToolbar | null {
     if (!this.options.toolbar || this.bar) return this.bar;
-    this.bar = new BrowserToolbar(this.view, { onHumanSignal: this.options.onHumanSignal });
-    const window = this.host;
-    if (window.isDestroyed()) return this.bar;
-    window.contentView.addChildView(this.bar.view);
-    // 页面视口不变：长出来的 44 是工具条，窗口内容区跟着长高
-    window.setContentSize(this.pageWidth, this.pageHeight + TOOLBAR_HEIGHT, false);
-    this.layout();
+    this.bar = new BrowserToolbar(this.view, {
+      window: this.host,
+      fallbackTitle: this.options.title ?? "Malo",
+      onHumanSignal: this.options.onHumanSignal,
+    });
     return this.bar;
   }
 
@@ -226,7 +224,7 @@ export class StageWindow {
     this.pageWidth = width;
     this.pageHeight = height;
     if (this.host.isDestroyed()) return;
-    this.host.setContentSize(width, height + this.toolbarHeight, false);
+    this.host.setContentSize(width, height, false);
     this.layout();
   }
 
@@ -234,13 +232,7 @@ export class StageWindow {
     const window = this.host;
     if (window.isDestroyed()) return;
     const { width, height } = window.getContentBounds();
-    this.bar?.layout(width, height);
-    this.view.setBounds({
-      x: 0,
-      y: this.toolbarHeight,
-      width,
-      height: Math.max(0, height - this.toolbarHeight),
-    });
+    this.view.setBounds({ x: 0, y: 0, width, height });
   };
 
   moveToDisplay(displayId: number): void {

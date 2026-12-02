@@ -378,7 +378,7 @@ export class BrowserSession {
     };
   }
 
-  /** 人在 watch 窗口的工具条上点了完成 / 暂停 / 继续 / 停止。 */
+  /** 人在 watch 窗口的右键菜单里点了完成 / 暂停 / 继续 / 停止。 */
   humanSignal(signal: HumanSignal): void {
     const next = applyHumanSignal(this.human, signal);
     if (next.event === null) return;
@@ -412,7 +412,7 @@ export class BrowserSession {
       if (Date.now() >= deadline) {
         throw new DemoError(
           "E_STEP_TIMEOUT",
-          `${timeoutMs}ms 内人没有在面板上点「完成」：窗口要先用 watch 显示出来，工具条上才有这个按钮`,
+          `${timeoutMs}ms 内人没有点「完成」：窗口要先用 watch 显示出来，人在窗口里右键选「完成」`,
         );
       }
       await sleep(100);

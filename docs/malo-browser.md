@@ -31,8 +31,8 @@ Python 客户端 `clients/python/malo_client.py` 会在 daemon 不在时自动�
   "endpoint": "http://127.0.0.1:7410",
   "token": "<broker-token>",
   "pid": 1234,
-  "version": "0.2.0",
-  "features": ["observe.screenshot_clip", "lease.holder"]
+  "version": "0.3.0",
+  "features": ["observe.screenshot_clip", "lease.holder", "lease.holder_exit"]
 }
 ```
 
@@ -86,8 +86,9 @@ daemon 的日志走 stderr；经 Python 客户端拉起时追加到 `<data-dir>/
 
 `/health`（broker 与每个 lease 都有）、`broker.json`、以及 `POST /v1/leases` 的响应都带：
 
-- `version`：包版本，例如 `0.2.0`
-- `features`：能力清单，随工具 schema 自动推导（`observe.screenshot_clip`、`lease.holder`）
+- `version`：包版本，例如 `0.3.0`
+- `features`：能力清单，随工具 schema 自动推导（`observe.screenshot_clip`、`lease.holder`、
+  `lease.holder_exit` = 持有者进程退出即回收租约）
 - `ttl_seconds`（仅租约响应）：本 daemon 的租约 TTL
 - `debug_port`（仅 `/health`）：daemon 带 CDP 调试口启动时是端口号，否则 `null`
 
@@ -142,7 +143,7 @@ Broker 管理端口池和租约表。每个 agent 申请一个租约：
 curl -X POST http://127.0.0.1:7410/v1/leases \
   -H "x-malo-broker-token: $BROKER_TOKEN" \
   -H "content-type: application/json" \
-  -d '{"agent_id":"agent-a","holder":"process-7f3a"}'
+  -d '{"agent_id":"agent-a","holder":"process-7f3a","holder_pid":4242}'
 ```
 
 ```json
@@ -161,6 +162,11 @@ curl -X POST http://127.0.0.1:7410/v1/leases \
   `holder`」才复用原租约。Python 客户端自动带进程级唯一标识，所以同一个 agent 名的多个
   进程各拿各的租约，谁的 `release` 都放不掉并行兄弟的会话；同一进程里重复申请照旧复用
 - 不带 `holder` 的请求（旧客户端、手写 curl）沿用老规则：同 `agent_id` 复用
+- **持有者进程退出即回收**：请求里带 `holder_pid`（正整数，持有者进程的 PID）时，daemon 每 5 秒探测一次，
+  进程已退出就立刻回收这份租约连同它名下的全部会话与窗口，不等租约 TTL、也不给可见窗口 30 分钟宽限——
+  客户端崩溃、被杀或忘了 `release` 时不再留下没人接管的窗口。Python 客户端自动带本进程 PID。建立租约时
+  daemon 看不到这个 PID（客户端在另一个进程命名空间里）就不跟踪，这份租约退回按 TTL 回收；同一持有者换进程
+  接手同一份租约时，跟踪跟着换到新进程。不带 `holder_pid` 的请求行为不变
 - 每个 lease 有独立 token，端口只绑定 `127.0.0.1`
 - 心跳续租：`POST /v1/leases/:id/heartbeat`
 - 主动释放：`DELETE /v1/leases/:id`
@@ -197,7 +203,7 @@ curl -X POST http://127.0.0.1:7411/v1/sessions \
   artifacts/     # 失败截图、run report、events.jsonl
 ```
 
-`width` / `height` 是页面视口尺寸：人工接管窗口顶部的工具条不占用这两个值，截图也是
+`width` / `height` 是页面视口尺寸：人工接管窗口只有原生标题栏、不占用这两个值，截图也是
 `width` x `height`（乘以 DPR）。
 
 `GET /v1/sessions` 列出本租约的会话，每条带 `visible`（窗口此刻是否显示在屏幕上）、
@@ -286,15 +292,17 @@ daemon 在 macOS 使用 `accessory` 激活策略并隐藏 Dock，不创建可见
 图标即可调回最前——这是唯一的前台切换，且由用户点击触发；窗口全部收起后图标自动隐藏。
 
 需要给人看的时候才进入 `watch` / `login`，其余时间只有隐藏窗口和按需截图。
-所有会出现在屏幕上的窗口一律带原生标题栏（可拖动、可缩放）；人工接管窗口顶部有一条浏览器
-工具条——后退、前进、刷新、地址栏，以及给 agent 发信号的「完成 / 暂停 / 停止」（见
-[malo-tools.md](malo-tools.md#人工交接)）。工具条到窗口第一次给人看时才建：agent 驱动的隐藏会话
-不为它多养一个渲染进程。录制（`hidden` 模式）与截图产物只取页面内容，窗口是否有框不影响画面。
+所有会出现在屏幕上的窗口一律带原生标题栏（可拖动、可缩放）。人工接管窗口没有网页工具条：标题栏实时显示
+`[人机状态] 页面标题 — 地址`，在页面上右键弹出菜单——最上面是给 agent 发信号的「完成 / 暂停 / 停止」，其后是
+后退 / 前进 / 重新加载，最后是系统的剪切 / 复制 / 粘贴 / 全选；没有地址栏，导航交给 agent（见
+[malo-tools.md](malo-tools.md#人工交接)）。工具条只是主进程里的标题同步与菜单，不占渲染进程：此前每个
+可见窗口顶上的网页工具条各养一个约 80 MB 的渲染进程。录制（`hidden` 模式）与截图产物只取页面内容，
+窗口是否有框不影响画面。
 
 窗口落屏：有副屏时优先落在副屏（主屏留给人手头的活），只有一块屏才用主屏。第一个窗口在该屏工作区正中，
-之后同时显示的窗口沿对角线逐级错开（每级一条工具条的高度），右下放不下再往左上；关掉的窗口腾出的位置
-给下一个窗口复用。空隙不足时按剩余空隙缩小步长，哪一级都不出工作区。位置只在第一次显示时定，人拖动过的
-不被拉回来。层叠按 daemon 进程各自计数：另一个 data-dir 的 daemon（如录屏专用实例）与它同时显示时仍可能重叠。
+之后同时显示的窗口沿对角线逐级错开（每级 44px，够露出下面窗口的标题栏），右下放不下再往左上；关掉的窗口
+腾出的位置给下一个窗口复用。空隙不足时按剩余空隙缩小步长，哪一级都不出工作区。位置只在第一次显示时定，
+人拖动过的不被拉回来。层叠按 daemon 进程各自计数：另一个 data-dir 的 daemon（如录屏专用实例）与它同时显示时仍可能重叠。
 
 隐藏页面不启用后台节流（`backgroundThrottling: false`）：无头录制与离屏交互要靠它保持定时器与动画
 照常运行，所以隐藏会话里的页面是按前台速度跑的。
@@ -306,7 +314,7 @@ npm run typecheck
 npm test              # vitest 单元测试
 npm run test:client   # Python 客户端的离线用例
 
-# 工具条的真实 Electron 行为（隐藏窗口即可跑完）
+# 人工接管窗口原生工具条（标题 + 右键菜单 + 人机信号）的真实 Electron 行为，隐藏窗口即可跑完
 npm run smoke:toolbar
 
 # daemon 全链路 smoke：默认自己起一个临时数据目录的隔离 daemon，跑完即停

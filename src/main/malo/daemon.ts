@@ -5,7 +5,7 @@ import { DemoError, isDemoError } from "../../shared/errors";
 import { publicLease, startBrokerServer, type BrokerServer } from "./broker-server";
 import { startLeaseServer, type LeaseServer } from "./lease-server";
 import { MALO_FEATURES } from "../../shared/malo-tools";
-import { LeaseManager, type LeaseRecord } from "./lease-manager";
+import { isProcessAlive, LeaseManager, type LeaseRecord } from "./lease-manager";
 import { shouldKeepLease } from "./lease-keep";
 import { maloVersion } from "./version";
 import { PortPool } from "./port-pool";
@@ -244,13 +244,18 @@ export async function launchMaloDaemon(options: MaloDaemonOptions): Promise<Malo
     features: handshake.features,
     leaseTtlSeconds: handshake.leaseTtlSeconds,
     debugPort,
-    createLease: async (agentId, holderId) => {
+    createLease: async (agentId, holderId, holderPid) => {
       touch();
       const normalized = agentId.trim();
+      // 请求进来时持有者进程就该活着；探测不到说明 pid 不在本机命名空间（容器、远端客户端），不跟，按 TTL 回收
+      const trackedPid = holderPid !== null && isProcessAlive(holderPid) ? holderPid : null;
       // 同 agent 名 + 同持有者才复用：不同进程即使同名也各拿各的租约，谁 release 都放不掉对方的会话
       const existing = leases.findByOwner(normalized, holderId);
       if (existing) {
-        if (existing.expiresAtMs > Date.now()) return publicLease(existing, handshake);
+        if (existing.expiresAtMs > Date.now()) {
+          leases.reattachHolder(existing.id, trackedPid);
+          return publicLease(existing, handshake);
+        }
         try {
           await releaseLease(existing.id, "expired-before-reuse");
         } catch (error) {
@@ -265,7 +270,7 @@ export async function launchMaloDaemon(options: MaloDaemonOptions): Promise<Malo
             `lease 端口池已耗尽：${options.portMin}-${options.portMax}`,
           );
         }
-        const lease = leases.create(agentId, port, Date.now(), holderId);
+        const lease = leases.create(agentId, port, Date.now(), holderId, trackedPid);
         const rootDir = path.join(dataDir, "leases", lease.id, "sessions");
         const manager = new SessionManager({
           leaseId: lease.id,
@@ -346,6 +351,15 @@ export async function launchMaloDaemon(options: MaloDaemonOptions): Promise<Malo
   const visibleGraceMs = options.visibleGraceMs ?? 30 * 60_000;
   const reaper = setInterval(() => {
     void (async () => {
+      // 持有者进程已经退出（客户端崩溃、被杀、忘 release）：窗口没人接管，数秒内就收，不等 TTL 和可见宽限
+      const deadHolders = leases.reapDeadHolders(isProcessAlive);
+      for (const lease of deadHolders) {
+        try {
+          await teardownLease(lease, "holder-exited");
+        } catch (error) {
+          console.error(`[malo] 回收已退出持有者 lease ${lease.id} 失败：${(error as Error).message}`);
+        }
+      }
       // 有请求正在处理的租约不回收：客户端活着在等一个长操作的结果（长批次、登录等待），
       // 单条请求跑得比 TTL 长不该被腰斩——给它续一期，等这批请求回来再按常规回收。
       // 窗口显示给人的会话同理宽限，但客户端超过宽限期还没动静就照常回收。

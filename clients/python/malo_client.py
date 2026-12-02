@@ -215,12 +215,28 @@ def _daemon_args(extra: list[str] | None) -> list[str]:
     return args
 
 
+def _electron_binary(repo: Path) -> Path:
+    """Electron 可执行文件，解析方式同 electron 包自带的 index.js：dist 目录 + path.txt 记的相对路径。
+
+    直接启动它，不走 node_modules/.bin/electron——那是个 node 包装脚本，daemon 活多久它就挂多久。
+    """
+    package = repo / "node_modules" / "electron"
+    path_file = package / "path.txt"
+    try:
+        relative = path_file.read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise MaloError(f"无法拉起 malo daemon——读不到 {path_file}（electron 包没装好）: {error}") from error
+    override = os.environ.get("ELECTRON_OVERRIDE_DIST_PATH")
+    dist = Path(override) if override else package / "dist"
+    return dist / (relative or "electron")
+
+
 def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = None,
                   extra_args: list[str] | None = None, started_by: str = "python-client") -> None:
     """后台拉起 daemon（detached，不抢焦点；日志追加到 log_path）。"""
-    electron = MALO_REPO / "node_modules" / ".bin" / "electron"
+    electron = _electron_binary(MALO_REPO)
     entry = MALO_REPO / "out" / "main" / "index.js"
-    for p, hint in ((electron, f"malo 仓未装依赖: {MALO_REPO}"),
+    for p, hint in ((electron, f"malo 仓未装依赖（Electron 可执行文件缺失）: {electron}"),
                     (entry, f"malo 未构建（out/main 缺失）: cd {MALO_REPO} && npm run build")):
         if not p.exists():
             raise MaloError(f"无法拉起 malo daemon——{hint}")
@@ -233,12 +249,14 @@ def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = No
     if debug_port:
         cmd.append(f"--remote-debugging-port={debug_port}")
     cmd += extra_args or []
+    # 带着 ELECTRON_RUN_AS_NODE 起 Electron 主程序，它会退化成普通 node，起不了 daemon
+    env = {name: value for name, value in os.environ.items() if name != "ELECTRON_RUN_AS_NODE"}
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a") as log:
         log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} spawn by {started_by} =====\n")
         log.flush()
         subprocess.Popen(
-            cmd, cwd=MALO_REPO,
+            cmd, cwd=MALO_REPO, env=env,
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True)
 
@@ -393,7 +411,7 @@ def acquire_lease(agent_id: str, required_tools: tuple[str, ...] = BASE_REQUIRED
         raise MaloError(f"{broker_file or BROKER_JSON} 缺 token（daemon 端点 {endpoint}），无法租约")
     with _ACQUIRE_LOCK:
         lease = _http("POST", f"{endpoint}/v1/leases",
-                      {"agent_id": agent_id, "holder": _holder()},
+                      {"agent_id": agent_id, "holder": _holder(), "holder_pid": os.getpid()},
                       {"x-malo-broker-token": token})
         ml = MaloLease(endpoint=lease["endpoint"], token=lease["token"],
                        lease_id=lease["lease_id"], agent_id=agent_id,

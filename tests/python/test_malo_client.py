@@ -99,7 +99,7 @@ class FakeDaemon:
                         "lease_id": lease_id, "agent_id": body.get("agent_id"),
                         "endpoint": f"http://127.0.0.1:{port}", "token": LEASE_TOKEN,
                         "version": outer.version, "features": ["lease.holder"], "ttl_seconds": 6,
-                        "holder": body.get("holder"),
+                        "holder": body.get("holder"), "holder_pid": body.get("holder_pid"),
                     }
                     outer.leases[lease_id] = record
                     return self._send(201, record)
@@ -213,6 +213,13 @@ class LeaseTests(ClientCase):
         finally:
             first.release()
             second.release()
+
+    def test_lease_request_carries_this_process_pid_so_the_daemon_can_reap_it_on_exit(self):
+        lease = self.acquire()
+        try:
+            self.assertEqual(self.daemon.leases[lease.lease_id]["holder_pid"], os.getpid())
+        finally:
+            lease.release()
 
     def test_a_failed_heartbeat_stops_renewing_and_explains_the_next_call(self):
         lease = self.acquire()
@@ -354,22 +361,40 @@ class DaemonStartupTests(ClientCase):
 
         def fake_popen(cmd, **kwargs):
             captured["cmd"] = cmd
-            captured["env"] = dict(kwargs)
+            captured["kwargs"] = dict(kwargs)
 
-        fake_bin = tmp / "node_modules" / ".bin" / "electron"
+        # electron 包的真实布局：path.txt 记着可执行文件相对 dist 的路径
+        fake_bin = tmp / "node_modules" / "electron" / "dist" / "Electron.app" / "Contents" / "MacOS" / "Electron"
         fake_bin.parent.mkdir(parents=True)
         fake_bin.write_text("")
+        (tmp / "node_modules" / "electron" / "path.txt").write_text("Electron.app/Contents/MacOS/Electron\n")
         fake_out = tmp / "out" / "main" / "index.js"
         fake_out.parent.mkdir(parents=True)
         fake_out.write_text("")
-        with mock.patch.object(malo, "MALO_REPO", tmp), mock.patch.object(malo.subprocess, "Popen", side_effect=fake_popen):
+        with mock.patch.object(malo, "MALO_REPO", tmp), \
+                mock.patch.dict(os.environ, {"ELECTRON_RUN_AS_NODE": "1"}), \
+                mock.patch.object(malo.subprocess, "Popen", side_effect=fake_popen):
             REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log", debug_port=9450,
                        extra_args=["--proxy-server=http://127.0.0.1:7890"])
+        # 直接起 Electron 主程序：命令头就是可执行文件本身，不经 node 包装脚本
+        self.assertEqual(captured["cmd"][0], str(fake_bin))
         self.assertEqual(captured["cmd"][2:], [
             "--mode=daemon", f"--data-dir={tmp}", "--daemon-port=7530",
             "--remote-debugging-port=9450", "--proxy-server=http://127.0.0.1:7890"])
-        self.assertEqual(captured["env"]["cwd"], tmp)
-        self.assertTrue(captured["env"]["start_new_session"])
+        self.assertEqual(captured["kwargs"]["cwd"], tmp)
+        self.assertTrue(captured["kwargs"]["start_new_session"])
+        # 带着 ELECTRON_RUN_AS_NODE，Electron 会退化成普通 node，起不了 daemon
+        self.assertNotIn("ELECTRON_RUN_AS_NODE", captured["kwargs"]["env"])
+
+    def test_spawning_fails_loudly_when_the_electron_package_is_not_usable(self):
+        tmp = Path(self.tmp.name)
+        with mock.patch.object(malo, "MALO_REPO", tmp):
+            with self.assertRaisesRegex(malo.MaloError, "path.txt"):
+                REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log")
+            (tmp / "node_modules" / "electron").mkdir(parents=True)
+            (tmp / "node_modules" / "electron" / "path.txt").write_text("Electron.app/Contents/MacOS/Electron")
+            with self.assertRaisesRegex(malo.MaloError, "Electron 可执行文件缺失"):
+                REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log")
 
 
 class ImportGuardTests(unittest.TestCase):

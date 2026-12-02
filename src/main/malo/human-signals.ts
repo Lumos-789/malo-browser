@@ -1,5 +1,5 @@
 /**
- * 人在 watch 窗口的工具条上能给 agent 发的信号：做完了吗、要不要先停手、是不是到此为止。
+ * 人在 watch 窗口的右键菜单里能给 agent 发的信号：做完了吗、要不要先停手、是不是到此为止。
  * 纯状态机：会话核心负责记事件和同步面板，这里只决定状态怎么变。
  */
 export type HumanSignal = "done" | "pause" | "resume" | "stop";
@@ -16,7 +16,7 @@ export type AgentBlock = "E_PAUSED_BY_HUMAN" | "E_STOPPED_BY_HUMAN";
 
 export const HUMAN_BLOCK_MESSAGES: Record<AgentBlock, string> = {
   E_PAUSED_BY_HUMAN:
-    "人已在面板上点了「暂停」：等人在窗口里点「继续」后再操作页面（观察、截图、读取类工具不受影响）",
+    "人已在面板上点了「暂停」：等人在窗口右键菜单里点「继续」后再操作页面（观察、截图、读取类工具不受影响）",
   E_STOPPED_BY_HUMAN:
     "人已在面板上点了「停止」：这个会话不能再操作页面，请收尾并关闭会话（观察类工具仍可用）",
 };

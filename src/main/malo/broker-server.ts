@@ -29,7 +29,7 @@ export type BrokerServerOptions = {
   leaseTtlSeconds: number;
   /** 没开 CDP 调试口时为 null；写进 /health 让客户端看得见。 */
   debugPort?: number | null;
-  createLease(agentId: string, holderId: string | null): Promise<MaloLease>;
+  createLease(agentId: string, holderId: string | null, holderPid: number | null): Promise<MaloLease>;
   heartbeat(id: string): LeaseRecord;
   release(id: string): Promise<void>;
   list(): MaloLease[];
@@ -66,6 +66,14 @@ function readHolder(raw: unknown): string | null {
     throw new BadRequest("holder 必须是 1-128 字符的非空字符串（持有者标识）");
   }
   return raw.trim();
+}
+
+function readHolderPid(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < MALO_LEASE_REQUEST.holder_pid.minimum) {
+    throw new BadRequest("holder_pid 必须是正整数（持有者进程 PID）");
+  }
+  return raw;
 }
 
 function statusFor(error: unknown): number {
@@ -140,7 +148,11 @@ export async function startBrokerServer(options: BrokerServerOptions): Promise<B
       const body = await readJsonObject(req);
       const agentId = typeof body.agent_id === "string" ? body.agent_id : "";
       if (agentId.trim() === "") throw new BadRequest("agent_id 必须是非空字符串");
-      sendJson(res, 201, await options.createLease(agentId, readHolder(body.holder)));
+      sendJson(
+        res,
+        201,
+        await options.createLease(agentId, readHolder(body.holder), readHolderPid(body.holder_pid)),
+      );
       return;
     }
     const match = /^\/v1\/leases\/([^/]+)\/heartbeat$/.exec(url.pathname);

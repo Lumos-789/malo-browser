@@ -85,7 +85,7 @@ npx electron . --mode=record --seconds=10 --out=evidence --label=hidden
 | `npx electron . --mode=stage --window-mode=inactive` | 可见 Stage，手动体验页面 |
 | `npm run daemon` | malo-browser 后台 broker，向多个 agent 分发隔离 session |
 | `npm run smoke:malo -- <broker.json> <fixture-url>` | 跑 malo-browser 多 agent / 多 session 真实链路 |
-| `npm run smoke:toolbar` | 无头校验人工接管窗口的工具条（preload、回车跳转、地址同步、后退、页面视口） |
+| `npm run smoke:toolbar` | 无头校验人工接管窗口的原生工具条（标题同步、右键菜单、人机信号、后退/前进/刷新、零额外渲染进程） |
 | `npm run smoke:control -- report-review` | 对已启动的控制 API 跑一遍加载场景 → 录制 → 校验 evidence |
 | `npm run package` | 打一个 `.app`（`dir` 目标，不生成安装包）到 `dist/`（Apple Silicon 为 `dist/mac-arm64/Malo Browser.app`） |
 | `./scripts/run-phase0.sh` | 跑 Phase 0 主证据（hidden + inactive） |
@@ -138,9 +138,12 @@ cat ~/.malo-browser/broker.json
 27 个 session 工具见 [docs/malo-tools.md](docs/malo-tools.md)。
 
 并行是常态。租约归一个客户端进程所有：Python 客户端自动带进程级 `holder`，并在后台线程里
-续租，所以共用同一个 `agent_id` 的多个进程不会互相放掉对方的会话。还有请求在处理中的租约
-不会到期；有操作正在进行、或窗口正显示给人看的 session 不会被空闲回收。会话关闭时页面
-随之销毁；某个会话里的异常不会让整个 daemon 退出。
+续租，所以共用同一个 `agent_id` 的多个进程不会互相放掉对方的会话。客户端还会带上自己的进程号
+`holder_pid`：这个进程一退出（崩溃、被杀、忘了 `release`），daemon 几秒内就连同窗口一起回收
+租约，不再等租约 TTL，也不再等可见窗口的 30 分钟宽限。daemon 看不见的进程号（客户端在另一个
+进程命名空间里）不跟踪，那份租约退回按 TTL 回收。还有请求在处理中的租约不会到期；有操作
+正在进行、或窗口正显示给人看的 session 不会被空闲回收。会话关闭时页面随之销毁；某个会话里的
+异常不会让整个 daemon 退出。
 
 新 session 需要同时带 lease token 和自己的 session token；拿 session A 的 token 访问
 session B 会返回 401。`width` / `height` 是页面视口尺寸。不带 `profile` 的 session 是匿名的，
@@ -157,7 +160,8 @@ session B 会返回 401。`width` / `height` 是页面视口尺寸。不带 `pro
 - `npm run smoke:malo` 在临时数据目录里起一个用完即弃的 daemon，对着它跑真实链路后停掉
   （需要先起 fixture 静态服务：`python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`）。
   第一个参数给 broker.json 路径时改为连已经在跑的 daemon。
-- `npm run smoke:toolbar` 先 build，再在隐藏窗口里驱动人工接管工具条。
+- `npm run smoke:toolbar` 先 build，再在隐藏窗口里驱动人工接管窗口的原生工具条（标题、右键菜单、
+  人机信号）；输出里会写明右键这一项走的是真实输入还是退回了派发事件（屏幕锁定时会退回）。
 - `npm run smoke:control -- report-review` 连已经在跑的控制 API；需要设
   `DEMO_CONTROL_URL`（默认 `http://127.0.0.1:7317`）与 `DEMO_CONTROL_TOKEN`
   （从 `<out>/control.json` 读）。
@@ -408,9 +412,10 @@ localStorage、IndexedDB 与 HTTP cache 都留在源浏览器。
 ### 人工接管
 
 登录、扫码和人机校验不该让 agent 硬碰。`watch` 与 `login` 把「人接手一次、agent 拿回
-控制权」做成契约：窗口默认以 `showInactive` 出现（不抢键盘焦点、不切 Space），带原生
-标题栏和一条浏览器工具条——后退、前进、刷新，以及只接受 http/https 的地址栏——右侧还有
-三个按钮：完成、暂停 / 继续、停止。「完成」是 `wait_for {"human":true}` 与 watch 模式
+控制权」做成契约：窗口默认以 `showInactive` 出现（不抢键盘焦点、不切 Space），只有原生
+标题栏：标题里显示人机状态、页面标题和 http(s) 地址。在页面上右键弹出接管菜单——最上面是
+完成、暂停 / 继续、停止，其后是后退 / 前进 / 刷新，最后是系统的剪切 / 复制 / 粘贴 / 全选。
+没有地址栏，导航交给 agent。「完成」是 `wait_for {"human":true}` 与 watch 模式
 `login` 等的信号；「暂停」和「停止」会让所有动页面的工具返回 409，直到人点「继续」或 agent
 收尾关闭会话，观察类工具不受影响。`focus: true` 被拒绝（400），除非 daemon 以
 `--allow-focus` 启动；想看前台时人自己点窗口或 Dock 图标。凭据只存在于本次调用内存：不落盘、
@@ -450,7 +455,7 @@ scripts/
   run-phase0.sh      # 主证据复现
   malo-smoke.mjs     # 多 agent / 多 session daemon 冒烟
   control-smoke.mjs  # 控制 API：加载 → 录制 → evidence
-  toolbar-smoke.mjs  # 人工接管工具条（隐藏 StageWindow）
+  toolbar-smoke.mjs  # 人工接管窗口的原生工具条：标题、右键菜单、人机信号
   malo-web-probe.mjs # 站点兼容性探针（抓帧 + 截图）
   compare.cjs        # 两段视频的 SSIM 对比
 tests/unit/           # vitest：daemon、租约、session、工具、窗口与工具条
@@ -539,6 +544,8 @@ tests/python/         # Python 客户端的离线用例
 - 0.1.x 契约变更：`assert` 失败是 HTTP 200 加 `result.ok: false`，不再是 HTTP 500。
   0.2.0 契约变更：`snapshot` 的 `interactive[].rect` 的 x/y 改为元素中心（原先是左上角），
   登录态导入必须给 `domains`，`focus: true` 需要 `--allow-focus`。
+  0.3.0：`POST /v1/leases` 新增可选的 `holder_pid`，该进程退出后 daemon 数秒内回收这份租约
+  （能力 `lease.holder_exit`）；人工接管窗口不再有地址栏，完成 / 暂停 / 停止在右键菜单里。
 
 ## 许可
 

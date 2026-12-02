@@ -57,7 +57,9 @@ with acquire_lease("my-agent") as lease:            # heartbeat starts with the 
 ```
 
 Without the client: `POST /v1/leases` on the broker (`x-malo-broker-token`, body
-`{"agent_id","holder"}`), then `POST /v1/sessions` on the lease endpoint, then
+`{"agent_id","holder","holder_pid"}` — `holder_pid` is your own PID; the daemon then
+releases the lease and its windows seconds after your process exits), then
+`POST /v1/sessions` on the lease endpoint, then
 `POST /v1/sessions/:id/tools/<tool>` with both `x-malo-lease-token` and
 `x-malo-session-token`. `GET /v1/tools` lists every tool with its JSON Schema.
 
@@ -85,10 +87,12 @@ How to drive a page well:
 
 Login walls and human checks — do not brute-force them:
 
-- `watch {"show": true}` shows the real page in an inactive window (no focus steal) with a
-  toolbar: address bar, back/forward/reload, and three buttons for the human.
-- Hand a task to the human with `wait_for {"human": true}`: it returns when they click
-  完成 (Done). `login` in `watch` mode does the same for logins (`reason: human_done`).
+- `watch {"show": true}` shows the real page in an inactive window (no focus steal). It has
+  only a native title bar (human state, page title, address) — no toolbar buttons. Tell the
+  human to **right-click the page**: 完成 / 暂停 / 停止 are the first three menu items.
+- Hand a task to the human with `wait_for {"human": true}`: it returns when they pick
+  完成 (Done) from that menu. `login` in `watch` mode does the same for logins
+  (`reason: human_done`).
 - 暂停 (Pause) and 停止 (Stop) make every page-changing tool answer 409
   (`E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`); observation tools keep working. Wait for
   the human, or close the session.
@@ -179,5 +183,5 @@ A misspelled flag fails fast; `--help` prints the full reference.
 ```bash
 python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture   # in another terminal
 npm run smoke:malo        # starts an isolated throwaway daemon, runs the full chain, stops it
-npm run smoke:toolbar     # handoff toolbar and its human-signal buttons, hidden window
+npm run smoke:toolbar     # native handoff toolbar (title, right-click menu, human signals)
 ```

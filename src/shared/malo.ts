@@ -446,7 +446,7 @@ export type MaloWaitAction = FrameTarget & {
   type: "wait_for";
   selector?: string;
   text?: string;
-  /** 等人在 watch 窗口的工具条上点「完成」。 */
+  /** 等人在 watch 窗口的右键菜单里点「完成」。 */
   human?: boolean;
   state?: "attached" | "visible" | "hidden";
   timeout_ms?: number;

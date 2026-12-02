@@ -314,7 +314,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         human: {
           type: "boolean",
           description:
-            "Wait until the human clicks 完成 (Done) on the session window's toolbar. Pair it with watch: show the window, let the human work, then wait_for human to pick the handoff back up.",
+            "Wait until the human right-clicks the session window and picks 完成 (Done). Pair it with watch: show the window, let the human work, then wait_for human to pick the handoff back up.",
         },
         ...FRAME_TARGET_PROPERTIES,
       },
@@ -528,10 +528,15 @@ function observeSupportsClip(): boolean {
 export const MALO_LEASE_REQUEST = {
   agent_id: { type: "string" },
   holder: { type: "string", maxLength: 128 },
+  holder_pid: { type: "integer", minimum: 1 },
 } as const;
 
 function leasesSupportHolder(): boolean {
   return "holder" in MALO_LEASE_REQUEST;
+}
+
+function leasesReapExitedHolders(): boolean {
+  return "holder_pid" in MALO_LEASE_REQUEST;
 }
 
 /**
@@ -542,4 +547,5 @@ function leasesSupportHolder(): boolean {
 export const MALO_FEATURES: string[] = [
   ...(observeSupportsClip() ? ["observe.screenshot_clip"] : []),
   ...(leasesSupportHolder() ? ["lease.holder"] : []),
+  ...(leasesReapExitedHolders() ? ["lease.holder_exit"] : []),
 ];
