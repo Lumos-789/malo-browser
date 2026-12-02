@@ -232,15 +232,19 @@ def _electron_binary(repo: Path) -> Path:
     return dist / (relative or "electron")
 
 
-def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = None,
-                  extra_args: list[str] | None = None, started_by: str = "python-client") -> None:
-    """后台拉起 daemon（detached，不抢焦点；日志追加到 log_path）。"""
-    # 运行时（Electron、构建产物）只在源码仓里；从市场装出来的插件副本没有 package.json，带不了运行时
+def _require_runtime_here() -> None:
+    """运行时（Electron、构建产物）只在源码仓里；市场装出来的插件副本没有 package.json，带不了运行时。"""
     if not (MALO_REPO / "package.json").is_file():
         raise MaloError(
             f"无法拉起 malo daemon——这里是 malo-browser 的插件副本（{MALO_REPO}），只带技能、文档和客户端，"
             "不带运行时：按 SKILL.md 的 Install 段 clone 并构建源码仓（npm install && npm run build），"
             "之后用源码仓里的 clients/python/malo_client.py（它会自动拉起 daemon），或 cd 进源码仓跑 npm run daemon")
+
+
+def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = None,
+                  extra_args: list[str] | None = None, started_by: str = "python-client") -> None:
+    """后台拉起 daemon（detached，不抢焦点；日志追加到 log_path）。"""
+    _require_runtime_here()
     electron = _electron_binary(MALO_REPO)
     entry = MALO_REPO / "out" / "main" / "index.js"
     for p, hint in ((electron, f"malo 仓未装依赖（Electron 可执行文件缺失）: {electron}"),
@@ -394,6 +398,7 @@ def ensure_daemon(wait_s: float = 60.0, log_path: Path | None = None,
                 f"{endpoint} 有进程在监听，但 {broker_path} 里没有 broker token"
                 f"（不是 malo daemon，或文件损坏），不拉起也不复用。"
                 f"确认端口上是谁：lsof -nP -iTCP:{_broker_port(endpoint)} -sTCP:LISTEN")
+        _require_runtime_here()
         _log(f"daemon 不在（{endpoint}），后台拉起（{MALO_REPO}）")
         return _wait_ready(broker_path, wait_s, debug_port, log, spawn)
 

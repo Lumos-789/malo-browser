@@ -409,6 +409,15 @@ class DaemonStartupTests(ClientCase):
         # 不许说成依赖装坏了——那会把人引到插件目录里 npm install
         self.assertNotIn("没装好", str(caught.exception))
 
+    def test_a_plugin_copy_fails_before_logging_a_spawn(self):
+        tmp = Path(self.tmp.name)
+        self.broker_file.write_text(json.dumps({"endpoint": "http://127.0.0.1:27460"}))
+        with mock.patch.object(malo, "MALO_REPO", tmp):
+            with self.assertRaisesRegex(malo.MaloError, "插件副本"):
+                malo.ensure_daemon(broker_file=self.broker_file)
+        self.stderr.seek(0)
+        self.assertNotIn("后台拉起", self.stderr.read())
+
     def test_spawning_fails_loudly_when_the_electron_package_is_not_usable(self):
         tmp = Path(self.tmp.name)
         (tmp / "package.json").write_text("{}")
