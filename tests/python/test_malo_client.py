@@ -27,8 +27,9 @@ SESSION_TOKEN = "session-token-for-tests"
 class FakeDaemon:
     """一个进程内的假 daemon：broker 路由 + lease 路由，记录收到的请求。"""
 
-    def __init__(self, version="0.2.0"):
-        self.version = version
+    def __init__(self, version: str | None = None):
+        # 默认与被测客户端所在的仓同版本：健康 daemon 不该因为仓升了版就被判成落后
+        self.version = version or malo._repo_version() or "0.0.0"
         self.token = BROKER_TOKEN
         self.leases: dict[str, dict] = {}
         self.heartbeats: list[str] = []
@@ -175,6 +176,17 @@ class ClientCase(unittest.TestCase):
             side_effect=AssertionError("用例不得真拉起 malo daemon；需要时请 patch malo._spawn_daemon"))
         guard.start()
         self.addCleanup(guard.stop)
+        # 保险：假 daemon 的 broker.json 记的是本进程 pid，真发信号会杀掉测试进程本身（整套用例无声退出 143）
+        real_kill = os.kill
+
+        def guarded_kill(pid, sig):
+            if sig == 0:
+                return real_kill(pid, sig)
+            raise AssertionError("用例不得真发信号；需要观察发信号请自行 patch os.kill")
+
+        kill_guard = mock.patch("os.kill", side_effect=guarded_kill)
+        kill_guard.start()
+        self.addCleanup(kill_guard.stop)
 
     def tearDown(self):
         self.daemon.stop()
@@ -364,6 +376,7 @@ class DaemonStartupTests(ClientCase):
             captured["kwargs"] = dict(kwargs)
 
         # electron 包的真实布局：path.txt 记着可执行文件相对 dist 的路径
+        (tmp / "package.json").write_text("{}")
         fake_bin = tmp / "node_modules" / "electron" / "dist" / "Electron.app" / "Contents" / "MacOS" / "Electron"
         fake_bin.parent.mkdir(parents=True)
         fake_bin.write_text("")
@@ -386,10 +399,21 @@ class DaemonStartupTests(ClientCase):
         # 带着 ELECTRON_RUN_AS_NODE，Electron 会退化成普通 node，起不了 daemon
         self.assertNotIn("ELECTRON_RUN_AS_NODE", captured["kwargs"]["env"])
 
-    def test_spawning_fails_loudly_when_the_electron_package_is_not_usable(self):
+    def test_a_plugin_copy_refuses_to_spawn_and_points_at_the_source_checkout(self):
+        # 市场装出来的插件副本：只有技能、文档、客户端，没有 package.json，更没有运行时
         tmp = Path(self.tmp.name)
         with mock.patch.object(malo, "MALO_REPO", tmp):
-            with self.assertRaisesRegex(malo.MaloError, "path.txt"):
+            with self.assertRaisesRegex(malo.MaloError, "插件副本.*不带运行时.*SKILL.md.*malo_client.py") as caught:
+                REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log")
+        self.assertIn(str(tmp), str(caught.exception))
+        # 不许说成依赖装坏了——那会把人引到插件目录里 npm install
+        self.assertNotIn("没装好", str(caught.exception))
+
+    def test_spawning_fails_loudly_when_the_electron_package_is_not_usable(self):
+        tmp = Path(self.tmp.name)
+        (tmp / "package.json").write_text("{}")
+        with mock.patch.object(malo, "MALO_REPO", tmp):
+            with self.assertRaisesRegex(malo.MaloError, "未装依赖.*path.txt.*npm install"):
                 REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log")
             (tmp / "node_modules" / "electron").mkdir(parents=True)
             (tmp / "node_modules" / "electron" / "path.txt").write_text("Electron.app/Contents/MacOS/Electron")

@@ -31,7 +31,7 @@ Python 客户端 `clients/python/malo_client.py` 会在 daemon 不在时自动�
   "endpoint": "http://127.0.0.1:7410",
   "token": "<broker-token>",
   "pid": 1234,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "features": ["observe.screenshot_clip", "lease.holder", "lease.holder_exit"]
 }
 ```
@@ -311,8 +311,8 @@ daemon 在 macOS 使用 `accessory` 激活策略并隐藏 Dock，不创建可见
 
 ```bash
 npm run typecheck
-npm test              # vitest 单元测试
-npm run test:client   # Python 客户端的离线用例
+npm test              # vitest 单元测试 + Python 客户端的离线用例
+npm run test:client   # 只跑 Python 客户端这一套
 
 # 人工接管窗口原生工具条（标题 + 右键菜单 + 人机信号）的真实 Electron 行为，隐藏窗口即可跑完
 npm run smoke:toolbar

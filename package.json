@@ -1,7 +1,7 @@
 {
   "name": "malo-browser",
   "productName": "Malo Browser",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Agent browser runtime (a daemon handing out port leases with isolated, profile-backed sessions that agents drive through 27 session tools) and a scripted web demo tool with hidden 1080p30 recording and evidence files",
   "license": "MIT",
@@ -65,7 +65,7 @@
     "smoke:malo": "node scripts/malo-smoke.mjs",
     "smoke:toolbar": "npm run build && electron scripts/toolbar-smoke.mjs",
     "smoke:control": "node scripts/control-smoke.mjs",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:client",
     "test:client": "python3 -m unittest discover -s tests/python",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json",
     "stage": "npm run build && electron . --mode=stage",

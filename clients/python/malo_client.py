@@ -225,7 +225,8 @@ def _electron_binary(repo: Path) -> Path:
     try:
         relative = path_file.read_text(encoding="utf-8").strip()
     except OSError as error:
-        raise MaloError(f"无法拉起 malo daemon——读不到 {path_file}（electron 包没装好）: {error}") from error
+        raise MaloError(
+            f"无法拉起 malo daemon——malo 仓未装依赖（读不到 {path_file}）: cd {repo} && npm install（{error}）") from error
     override = os.environ.get("ELECTRON_OVERRIDE_DIST_PATH")
     dist = Path(override) if override else package / "dist"
     return dist / (relative or "electron")
@@ -234,6 +235,12 @@ def _electron_binary(repo: Path) -> Path:
 def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = None,
                   extra_args: list[str] | None = None, started_by: str = "python-client") -> None:
     """后台拉起 daemon（detached，不抢焦点；日志追加到 log_path）。"""
+    # 运行时（Electron、构建产物）只在源码仓里；从市场装出来的插件副本没有 package.json，带不了运行时
+    if not (MALO_REPO / "package.json").is_file():
+        raise MaloError(
+            f"无法拉起 malo daemon——这里是 malo-browser 的插件副本（{MALO_REPO}），只带技能、文档和客户端，"
+            "不带运行时：按 SKILL.md 的 Install 段 clone 并构建源码仓（npm install && npm run build），"
+            "之后用源码仓里的 clients/python/malo_client.py（它会自动拉起 daemon），或 cd 进源码仓跑 npm run daemon")
     electron = _electron_binary(MALO_REPO)
     entry = MALO_REPO / "out" / "main" / "index.js"
     for p, hint in ((electron, f"malo 仓未装依赖（Electron 可执行文件缺失）: {electron}"),

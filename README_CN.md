@@ -36,8 +36,8 @@ npm run build
 ```
 
 `npm run build` 用 tsc 编译主进程、用 vite 打包 fixture 与 director 控制台。
-`npm run typecheck` 只做类型检查、不产物；`npm test` 跑 vitest 单元测试；
-`npm run test:client` 跑 Python 客户端的离线用例。
+`npm run typecheck` 只做类型检查、不产物；`npm test` 跑 vitest 单元测试和 Python 客户端的离线用例；
+`npm run test:client` 只跑客户端这一套。
 
 ### 插件形态
 
@@ -73,7 +73,7 @@ npx electron . --mode=record --seconds=10 --out=evidence --label=hidden
 |---|---|
 | `npm run build` | 编译主进程（tsc），打包 fixture 与 director（vite） |
 | `npm run typecheck` | 主进程 + renderer 类型检查，不产物 |
-| `npm test` | vitest 单元测试 |
+| `npm test` | vitest 单元测试 + Python 客户端的离线用例 |
 | `npm start` | Director 控制台 + Stage；Stage 以 `inactive` 显示，不抢焦点 |
 | `npm run start:control` | 同上，并启动本地控制 API（`http://127.0.0.1:7317`） |
 | `npx electron . --mode=record --seconds=10` | 无头录制（默认） |
@@ -156,7 +156,7 @@ session B 会返回 401。`width` / `height` 是页面视口尺寸。不带 `pro
 
 ### 验证脚本
 
-- `npm test` 跑 vitest 单元测试，`npm run test:client` 跑 Python 客户端的离线用例。
+- `npm test` 跑 vitest 单元测试和 Python 客户端的离线用例；`npm run test:client` 只跑客户端这一套。
 - `npm run smoke:malo` 在临时数据目录里起一个用完即弃的 daemon，对着它跑真实链路后停掉
   （需要先起 fixture 静态服务：`python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`）。
   第一个参数给 broker.json 路径时改为连已经在跑的 daemon。

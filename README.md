@@ -41,8 +41,8 @@ npm run build
 
 `npm run build` compiles the main process with tsc and bundles the fixture and the
 director console with vite. `npm run typecheck` type-checks the main and renderer
-projects without emitting, `npm test` runs the vitest unit suite, and
-`npm run test:client` runs the offline tests of the Python client.
+projects without emitting, `npm test` runs the vitest unit suite and the offline tests of
+the Python client, and `npm run test:client` runs the client suite alone.
 
 ### Plugin packaging
 
@@ -81,7 +81,7 @@ The default recording shows no window, takes no focus and claims no Dock icon on
 |---|---|
 | `npm run build` | main process (tsc), fixture and director (vite) |
 | `npm run typecheck` | type-check main + renderer projects, no emit |
-| `npm test` | vitest unit suite |
+| `npm test` | vitest unit suite + the Python client's offline tests |
 | `npm start` | Director console + Stage; the Stage shows as `inactive` and does not steal focus |
 | `npm run start:control` | same, plus the loopback control API on `http://127.0.0.1:7317` |
 | `npx electron . --mode=record --seconds=10` | hidden recording (default) |
@@ -173,8 +173,8 @@ kernel boundary.
 
 ### Verification scripts
 
-- `npm test` runs the vitest unit suite and `npm run test:client` the offline tests of the
-  Python client.
+- `npm test` runs the vitest unit suite and the offline tests of the Python client;
+  `npm run test:client` runs the client suite alone.
 - `npm run smoke:malo` starts a throwaway daemon in a temporary data directory, runs the
   real chain against it and stops it (fixture server needed:
   `python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`). A broker.json
