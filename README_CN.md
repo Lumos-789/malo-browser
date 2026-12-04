@@ -4,7 +4,8 @@
 
 基于 Electron + Chromium 的 agent 浏览器运行时：常驻 daemon 分发端口租约，多个 agent
 可以并行驱动相互隔离的浏览 session——结构化快照（含 iframe）、物理输入、可复用的登录态、
-人工接管窗口，每一步都有明确的成败结论。同一个仓库也承载它脱胎而来的脚本化网页演示工具：
+可在不抢焦点前提下显示给人的会话窗口（watch），每一步都有明确的成败结论。同一个仓库也承载
+它脱胎而来的脚本化网页演示工具：
 把网页演示拆成 Stage（给观众看）和 Recorder（固定规格录制），不 fork 浏览器内核，
 演示流程用场景脚本编排，配 Director 控制台与本地控制 API。
 
@@ -85,7 +86,7 @@ npx electron . --mode=record --seconds=10 --out=evidence --label=hidden
 | `npx electron . --mode=stage --window-mode=inactive` | 可见 Stage，手动体验页面 |
 | `npm run daemon` | malo-browser 后台 broker，向多个 agent 分发隔离 session |
 | `npm run smoke:malo -- <broker.json> <fixture-url>` | 跑 malo-browser 多 agent / 多 session 真实链路 |
-| `npm run smoke:toolbar` | 无头校验人工接管窗口的原生工具条（标题同步、右键菜单、人机信号、后退/前进/刷新、零额外渲染进程） |
+| `npm run smoke:toolbar` | 无头校验会话窗口的原生标题栏（标题同步、右键菜单的导航与编辑项、后退/前进/刷新、零额外渲染进程） |
 | `npm run smoke:control -- report-review` | 对已启动的控制 API 跑一遍加载场景 → 录制 → 校验 evidence |
 | `npm run package` | 打一个 `.app`（`dir` 目标，不生成安装包）到 `dist/`（Apple Silicon 为 `dist/mac-arm64/Malo Browser.app`） |
 | `./scripts/run-phase0.sh` | 跑 Phase 0 主证据（hidden + inactive） |
@@ -160,8 +161,8 @@ session B 会返回 401。`width` / `height` 是页面视口尺寸。不带 `pro
 - `npm run smoke:malo` 在临时数据目录里起一个用完即弃的 daemon，对着它跑真实链路后停掉
   （需要先起 fixture 静态服务：`python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`）。
   第一个参数给 broker.json 路径时改为连已经在跑的 daemon。
-- `npm run smoke:toolbar` 先 build，再在隐藏窗口里驱动人工接管窗口的原生工具条（标题、右键菜单、
-  人机信号）；输出里会写明右键这一项走的是真实输入还是退回了派发事件（屏幕锁定时会退回）。
+- `npm run smoke:toolbar` 先 build，再在隐藏窗口里驱动会话窗口的原生标题栏（标题同步、右键菜单的
+  导航与编辑项——没有信号项）；输出里会写明右键这一项走的是真实输入还是退回了派发事件（屏幕锁定时会退回）。
 - `npm run smoke:control -- report-review` 连已经在跑的控制 API；需要设
   `DEMO_CONTROL_URL`（默认 `http://127.0.0.1:7317`）与 `DEMO_CONTROL_TOKEN`
   （从 `<out>/control.json` 读）。
@@ -339,8 +340,7 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/snapshot \
 lease endpoint 状态码：参数错误、未知工具、选择器找不到、导航策略拒绝 → 400；session
 不存在 → 404；profile 被占用 → 409；session 超上限 → 429；导航失败 → 502；步骤超时 →
 504；服务内部异常 → 500。判决不是 HTTP 错误：`assert` 没通过、`run_steps` 有失败步骤都是
-200 加 `result.ok: false`；人在窗口里点了「暂停」或「停止」之后，动页面的工具返回 409，
-`error.code` 是 `E_PAUSED_BY_HUMAN` 或 `E_STOPPED_BY_HUMAN`。完整契约见
+200 加 `result.ok: false`。完整契约见
 [docs/malo-tools.md](docs/malo-tools.md)。
 
 安全边界：只监听回环地址；`Host` 只接受 `127.0.0.1:<port>` 与 `localhost:<port>`（防
@@ -409,21 +409,18 @@ localStorage、IndexedDB 与 HTTP cache 都留在源浏览器。
 200，`result.ok: false` 配 `failed_step` 与 `steps[].error`。非法参数仍是 4xx，真正的
 服务内部异常仍是 5xx。自 0.1.2 起 `assert` 失败就是这个 200 判决，不再是 HTTP 500。
 
-### 人工接管
+### 把页面显示给人
 
-登录、扫码和人机校验不该让 agent 硬碰。`watch` 与 `login` 把「人接手一次、agent 拿回
-控制权」做成契约：窗口默认以 `showInactive` 出现（不抢键盘焦点、不切 Space），只有原生
-标题栏：标题里显示人机状态、页面标题和 http(s) 地址。在页面上右键弹出接管菜单——最上面是
-完成、暂停 / 继续、停止，其后是后退 / 前进 / 刷新，最后是系统的剪切 / 复制 / 粘贴 / 全选。
-没有地址栏，导航交给 agent。「完成」是 `wait_for {"human":true}` 与 watch 模式
-`login` 等的信号；「暂停」和「停止」会让所有动页面的工具返回 409，直到人点「继续」或 agent
-收尾关闭会话，观察类工具不受影响。`focus: true` 被拒绝（400），除非 daemon 以
-`--allow-focus` 启动；想看前台时人自己点窗口或 Dock 图标。凭据只存在于本次调用内存：不落盘、
-不进事件、不回显；密码框固定读 `[redacted]`，对密码框做 `assert value` 会被拒绝而不是拿脱敏
-串比较。`login` 成功后窗口自动隐藏（`keep_visible: true` 可留给人继续操作），agent 继续用
-同一个 session；`watch` 打开的窗口要显式收起才隐藏。人手动关掉窗口不结束会话：页面换一个
-隐藏窗口接着托管，下次 `watch` 原样弹回；窗口只在第一次显示时居中，之后人拖到哪就在哪。
-登录态只有指定 `profile` 时才保留。
+`watch {"show": true}` 把会话的真实页面显示在一个可拖动、可缩放的窗口里，带原生标题栏
+（页面标题与地址）。默认不抢键盘焦点；想看前台的人自己点窗口或 Dock 图标，或 daemon 以
+`--allow-focus` 启动时由 agent 传 `focus: true`。右键菜单只有后退 / 前进 / 重新加载与系统的
+剪切 / 复制 / 粘贴 / 全选——没有地址栏，也没有人机信号项。人手动关掉窗口不结束会话：页面换一个
+隐藏窗口接着托管，下次 `watch` 原样弹回。
+
+登录、扫码这类必须人自己操作的环节用它把页面交给人，agent 在旁边等；登录态落在会话指定的
+`profile` 里。`login` 只负责自动填一次性凭据，凭据只存在于本次调用内存，不落盘、不进事件、
+不回显；已删除的 watch 模式返回 400 并指向 `watch`。登录态只有指定 `profile` 时才保留，
+`POST /v1/profiles/:name/import` 还能从已登录的 Chromium 直接导入。
 
 ## 项目结构
 
@@ -455,7 +452,7 @@ scripts/
   run-phase0.sh      # 主证据复现
   malo-smoke.mjs     # 多 agent / 多 session daemon 冒烟
   control-smoke.mjs  # 控制 API：加载 → 录制 → evidence
-  toolbar-smoke.mjs  # 人工接管窗口的原生工具条：标题、右键菜单、人机信号
+  toolbar-smoke.mjs  # 会话窗口的原生标题栏：标题同步、右键菜单（无信号项）
   malo-web-probe.mjs # 站点兼容性探针（抓帧 + 截图）
   compare.cjs        # 两段视频的 SSIM 对比
 tests/unit/           # vitest：daemon、租约、session、工具、窗口与工具条
@@ -496,10 +493,8 @@ tests/python/         # Python 客户端的离线用例
   会被拒绝。长时间空闲后 404 → session 已被回收；经调试口关掉页面后立刻 404 → session 随
   页面结束了。两种情况都新建一个。
 - daemon 起不来 → 另一个 daemon 占着这个数据目录；停掉它，或换 `--data-dir`。
-- `watch` / `login` 返回 400 并提到 `--allow-focus` → `focus: true` 需要 daemon 带这个参数
-  启动；否则窗口只以不抢焦点的方式出现。
-- 409 `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN` → 人在窗口里点了暂停或停止；等恢复，或收尾并
-  关闭会话。
+- `watch` 返回 400 并提到 `--allow-focus` → `focus: true` 需要 daemon 带这个参数启动；否则窗口只以
+  不抢焦点的方式出现。`login` 直接拒绝 `focus` / `keep_visible`（watch 模式已在 0.4.0 删除）。
 - 客户端提示运行中的 daemon 比本仓旧、且还有别的 agent 占着租约，拒绝重启 → 等它们结束，或自己停掉
   daemon；报错里列了占用的 agent 与 pid。
 
@@ -513,8 +508,8 @@ tests/python/         # Python 客户端的离线用例
   不在外部网卡上监听——唯一例外是 daemon 带 `--remote-debugging-port` 启动时的 CDP 调试口，
   它没有鉴权。
 - 按模式决定是否开窗：record / autorun / headless 默认不开；`npm start` 开一个可见但
-  不抢焦点的 Stage；`watch`/`login` 开人工接管窗口。macOS 非交互模式切到 accessory
-  激活策略并隐藏 Dock 图标；有可见窗口期间 Dock 会亮出图标（被挡住的窗口点 Dock
+  不抢焦点的 Stage；`watch` 开会话窗口。macOS 非交互模式切到 accessory
+  激活策略并隐藏 Dock 图标；有人眼可见窗口期间 Dock 会亮出图标（被挡住的窗口点 Dock
   即可调回最前），窗口全部收起后图标自动消失。
 - malo daemon 一直运行到被停止或空闲 30 分钟，写 `~/.malo-browser`（broker.json 0600、
   Chromium profile 数据、每 session 的 downloads/artifacts，以及 `events.jsonl` 事件留档），
@@ -528,8 +523,8 @@ tests/python/         # Python 客户端的离线用例
 
 - 只在 macOS 上验证过；其他平台未测。
 - 录制上限 1920x1080、30fps 时间轴，evidence 自检按这个规格校验。
-- 不是通用浏览器：一个 session 一个页面，没有标签页、书签或多标签 UI；人工接管窗口只有
-  地址栏加后退/前进/刷新和三个交接按钮。
+- 不是通用浏览器：一个 session 一个页面，没有标签页、书签或多标签 UI；会话窗口没有地址栏，
+  也没有人机信号菜单。
 - 只做回环：不支持远程访问、多用户服务化，也没有审批流或远程部署。档案按名字在整机所有
   agent 之间共享。
 - CDP 调试口开启时没有鉴权：本机任何进程都能操作该 daemon 的全部会话与档案。
@@ -539,13 +534,18 @@ tests/python/         # Python 客户端的离线用例
   64 个，空闲 300 秒回收；不做连续视频推流。
 - `network_capture` 只覆盖页面 target：跨进程 iframe 与 Service Worker 发出的请求抓不到。
   跨域 iframe 里不能上传文件。
-- 登录处理是自动识别加 selector 覆盖，不是按站点配置的适配层。站点可能在网络层 / 人机校验层
+- 登录处理是自动识别加 selector 覆盖，不是按站点配置的适配层；登录墙与人机校验不在运行时内
+  处理（登录态来自档案与导入）。站点可能在网络层 / 人机校验层
   拦自动化浏览器，见 [docs/malo-web-compat.md](docs/malo-web-compat.md)。
 - 0.1.x 契约变更：`assert` 失败是 HTTP 200 加 `result.ok: false`，不再是 HTTP 500。
   0.2.0 契约变更：`snapshot` 的 `interactive[].rect` 的 x/y 改为元素中心（原先是左上角），
   登录态导入必须给 `domains`，`focus: true` 需要 `--allow-focus`。
   0.3.0：`POST /v1/leases` 新增可选的 `holder_pid`，该进程退出后 daemon 数秒内回收这份租约
   （能力 `lease.holder_exit`）；人工接管窗口不再有地址栏，完成 / 暂停 / 停止在右键菜单里。
+  0.4.0 契约变更：人机信号层删除——右键菜单的完成 / 暂停 / 停止、标题里的人机状态前缀、
+  `wait_for {"human":true}`、`login mode=watch` 与 409 错误码
+  `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`。`watch` 本身保留为纯显示工具：显示 / 收起、
+  `focus` + `--allow-focus`、人关窗后的换窗续活、`--visible-grace-seconds` 租约宽限均不变。
 
 ## 许可
 

@@ -34,7 +34,7 @@ export type Options = {
   idleExitSeconds: number;
   /** 窗口显示给人的会话所属租约，客户端多久没活动就照常回收；0 = 不宽限。 */
   visibleGraceSeconds: number;
-  /** 允许 watch/login 以 focus=true 把窗口带到前台；默认关。 */
+  /** 允许 watch 以 focus=true 把窗口带到前台；默认关。 */
   allowFocus: boolean;
   /** 启动时清掉多久没用过的 profile 的网页缓存；0 = 不清。 */
   profileCacheIdleHours: number;
@@ -127,7 +127,7 @@ export const USAGE = `Malo Browser — 演示用浏览器
   --artifact-ttl-hours=<n>   租约目录（下载/失败截图/run report）保留小时数，默认 168；0=启动时不清理
   --idle-exit-seconds=<n>    无租约且无请求这么久就退出，默认 1800；0=不退出
   --visible-grace-seconds=<n> 窗口显示给人的会话所属租约，客户端多久没活动就照常回收，默认 1800；0=不宽限
-  --allow-focus=true         允许 watch/login 的 focus=true 把窗口带到前台（默认拒绝：窗口只以不抢焦点的方式出现）
+  --allow-focus=true         允许 watch 的 focus=true 把窗口带到前台（默认拒绝：窗口只以不抢焦点的方式出现）
   --profile-cache-idle-hours=<n> 启动时清掉多久没用过的 profile 的网页缓存，默认 72；0=不清
   --profile-ttl-days=<n>     启动时删掉多久没用过的 profile（连同登录态），默认 0=不删
   --data-dir=<dir>           malo-browser 数据目录，默认 ~/.malo-browser

@@ -29,7 +29,7 @@ export type MaloDaemonOptions = {
   profileCacheIdleHours: number;
   /** 启动时删掉多久没用过的 profile（连同登录态）；0 = 不删。 */
   profileTtlDays: number;
-  /** 允许 watch/login 以 focus=true 把窗口带到前台。 */
+  /** 允许 watch 以 focus=true 把窗口带到前台。 */
   allowFocus?: boolean;
   /** 进程带着 CDP 调试口启动时记下端口号，写进 /health 让客户端看得见。 */
   debugPort?: number | null;

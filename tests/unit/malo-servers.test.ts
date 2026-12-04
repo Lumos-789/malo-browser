@@ -365,13 +365,13 @@ function fakeSession(id: string, token: string): FakeSession {
       title: "",
       window: "shown",
     })),
-    login: vi.fn(async (input: { mode?: string }) => ({
-      mode: input.mode === "watch" ? "watch" : "password",
+    login: vi.fn(async () => ({
+      mode: "password",
       ok: true,
       reason: "success",
       final_url: "http://127.0.0.1/dashboard",
       title: "Dashboard",
-      credentials_used: input.mode !== "watch",
+      credentials_used: true,
       attempts: 1,
       observation: {
         url: "http://127.0.0.1/dashboard",
@@ -536,7 +536,7 @@ describe("lease server", () => {
     });
     session.login.mockImplementationOnce(async () => {
       await gate;
-      return { mode: "watch", ok: false, reason: "timeout" };
+      return { mode: "password", ok: false, reason: "timeout" };
     });
     expect(harness.server.inflight()).toBe(0);
 
@@ -544,7 +544,7 @@ describe("lease server", () => {
       method: "POST",
       path: "/v1/sessions/session-a/tools/login",
       headers: sessionHeaders(SESSION_A),
-      body: JSON.stringify({ mode: "watch" }),
+      body: JSON.stringify({ mode: "password", username: "demo", password: "secret" }),
     });
     await vi.waitFor(() => expect(session.login).toHaveBeenCalled());
     expect(harness.server.inflight()).toBe(1);
@@ -860,9 +860,35 @@ describe("lease server", () => {
         "history",
         "network_capture",
         "responses",
+        "watch",
         "close",
       ]),
     );
+    expect(names).toHaveLength(27);
+
+    const watch = await request(harness.server.port, {
+      method: "POST",
+      path: "/v1/sessions/session-a/tools/watch",
+      headers: sessionHeaders(SESSION_A),
+      body: JSON.stringify({ focus: false }),
+    });
+    expect(watch.status).toBe(200);
+    expect(JSON.parse(watch.body).result.window).toBe("shown");
+    expect(harness.sessions.get("session-a")!.watch).toHaveBeenCalledWith({
+      show: true,
+      focus: false,
+      width: undefined,
+      height: undefined,
+    });
+
+    const directWatch = await request(harness.server.port, {
+      method: "POST",
+      path: "/v1/sessions/session-a/watch",
+      headers: sessionHeaders(SESSION_A),
+      body: JSON.stringify({ show: false }),
+    });
+    // 直连路由返回 watch 结果本身，不包 {tool, result}
+    expect(directWatch.status).toBe(200);
 
     const published = JSON.parse(tools.body).tools as Array<{
       name: string;
@@ -938,23 +964,6 @@ describe("lease server", () => {
     expect(harness.sessions.get("session-a")!.login).toHaveBeenCalledWith(
       expect.objectContaining({ mode: "password", password: "super-secret" }),
     );
-
-    const watch = await request(harness.server.port, {
-      method: "POST",
-      path: "/v1/sessions/session-a/tools/watch",
-      headers: sessionHeaders(SESSION_A),
-      body: JSON.stringify({ focus: false }),
-    });
-    expect(watch.status).toBe(200);
-    expect(JSON.parse(watch.body).result.window).toBe("shown");
-
-    const directWatch = await request(harness.server.port, {
-      method: "POST",
-      path: "/v1/sessions/session-a/watch",
-      headers: sessionHeaders(SESSION_A),
-      body: JSON.stringify({ focus: false }),
-    });
-    expect(directWatch.status).toBe(200);
 
     const missingUrl = await request(harness.server.port, {
       method: "POST",
@@ -1169,28 +1178,46 @@ describe("lease server session options", () => {
     expect(vi.mocked(harness.manager.create)).toHaveBeenCalledTimes(2);
   });
 
-  it("answers a human pause or stop with 409 so the agent can tell it from a broken request", async () => {
+  it("keeps watch as a display control and refuses login's removed watch mode with a pointer", async () => {
     const harness = await startLeaseHarness();
     const session = harness.sessions.get("session-a")!;
-    session.act.mockRejectedValueOnce(new DemoError("E_PAUSED_BY_HUMAN", "人已在面板上点了「暂停」"));
-    session.navigate.mockRejectedValueOnce(new DemoError("E_STOPPED_BY_HUMAN", "人已在面板上点了「停止」"));
-    const act = request(harness.server.port, {
-      method: "POST",
-      path: "/v1/sessions/session-a/actions",
-      headers: sessionHeaders(SESSION_A),
-      body: JSON.stringify({ action: { type: "click", selector: "#x" } }),
-    });
-    const navigate = request(harness.server.port, {
-      method: "POST",
-      path: "/v1/sessions/session-a/navigate",
-      headers: sessionHeaders(SESSION_A),
-      body: JSON.stringify({ url: "https://example.com" }),
-    });
+    const toolCall = (path: string, body: Record<string, unknown>) =>
+      request(harness.server.port, {
+        method: "POST",
+        path,
+        headers: sessionHeaders(SESSION_A),
+        body: JSON.stringify(body),
+      });
 
-    const [paused, stopped] = await Promise.all([act, navigate]);
-    expect(paused.status).toBe(409);
-    expect(JSON.parse(paused.body).error.code).toBe("E_PAUSED_BY_HUMAN");
-    expect(stopped.status).toBe(409);
-    expect(JSON.parse(stopped.body).error.code).toBe("E_STOPPED_BY_HUMAN");
+    const watchRoute = await toolCall("/v1/sessions/session-a/watch", { show: true, focus: false });
+    expect(watchRoute.status).toBe(200);
+    expect(JSON.parse(watchRoute.body).window).toBe("shown");
+
+    const handoffLogin = await toolCall("/v1/sessions/session-a/tools/login", {
+      mode: "watch",
+      timeout_ms: 180_000,
+      focus: false,
+    });
+    expect(handoffLogin.status).toBe(400);
+    expect(JSON.parse(handoffLogin.body).error.message).toContain("watch 模式");
+    expect(JSON.parse(handoffLogin.body).error.message).toContain("watch 工具");
+    expect(session.login).not.toHaveBeenCalled();
+
+    const focusLogin = await toolCall("/v1/sessions/session-a/tools/login", {
+      mode: "password",
+      username: "demo",
+      password: "x",
+      keep_visible: true,
+    });
+    expect(focusLogin.status).toBe(400);
+    expect(JSON.parse(focusLogin.body).error.message).toContain("watch 工具");
+    expect(session.login).not.toHaveBeenCalled();
+
+    const summary = await request(harness.server.port, {
+      path: "/v1/sessions/session-a",
+      headers: sessionHeaders(SESSION_A),
+    });
+    expect(summary.status).toBe(200);
+    expect(JSON.parse(summary.body)).not.toHaveProperty("human");
   });
 });

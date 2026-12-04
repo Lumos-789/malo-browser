@@ -1,22 +1,13 @@
 import type { DemoError } from "../../shared/errors";
 import type {
-  MaloLightObservation,
   MaloNavigationDiagnostics,
   MaloNetworkInfo,
-  MaloObservation,
   MaloPopupInfo,
   MaloWatchResult,
 } from "../../shared/malo";
 import type { ElectronPageDriver } from "../electron-page-driver";
 import type { StageWindow } from "../windows/stage-window";
 import type { BrowserSession } from "./browser-session";
-import {
-  HUMAN_BLOCK_MESSAGES,
-  humanBlock,
-  type AgentBlock,
-  type HumanSignal,
-  type HumanState,
-} from "./human-signals";
 import type { NetworkCapture } from "./network-capture";
 
 export type BrowserSessionOptions = {
@@ -31,7 +22,7 @@ export type BrowserSessionOptions = {
   eventLimit?: number;
   /** 页面在会话之外被销毁（例如经 CDP 调试口关掉页面目标）时回调，由管理方收尾。 */
   onPageLost?: (session: BrowserSession) => void;
-  /** daemon 是否以 --allow-focus 启动；只有那时 watch/login 的 focus=true 才被接受。 */
+  /** daemon 是否以 --allow-focus 启动；只有那时 watch 的 focus=true 才被接受。 */
   allowFocus?: boolean;
   /**
    * 页面调 window.open 时怎么办。deny（默认）拦下并在动作结果里带回目标地址；
@@ -52,7 +43,6 @@ export type SessionInternals = {
   readonly stage: StageWindow;
   readonly driver: ElectronPageDriver;
   readonly capture: NetworkCapture;
-  readonly human: HumanState;
   readonly failedRequests: MaloNetworkInfo["failures"];
   readonly consoleErrors: MaloNetworkInfo["console_errors"];
   navigationState: MaloNavigationDiagnostics | null;
@@ -73,13 +63,7 @@ export type SessionInternals = {
     width?: number;
     height?: number;
   }): Promise<MaloWatchResult>;
-  /** 取走人点过的「完成」信号（登录交接用）；没有就返回 false。 */
-  takeHumanDone(): boolean;
-  /** 等人在面板上点「完成」，取走这个信号；超时抛 E_STEP_TIMEOUT。 */
-  waitHumanDone(timeoutMs: number): Promise<void>;
 };
-
-export type { AgentBlock, HUMAN_BLOCK_MESSAGES, humanBlock, HumanSignal, HumanState };
 
 export type WatchInput = {
   show?: boolean;

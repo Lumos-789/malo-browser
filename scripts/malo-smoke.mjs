@@ -105,10 +105,9 @@ async function runSmoke(brokerFile) {
         <input id="username" name="username" autocomplete="username" />
         <label for="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" />
-        <p id="error" role="alert"></p>
-        <button id="submit" type="submit">Sign in</button>
+      <p id="error" role="alert"></p>
+      <button id="submit" type="submit">Sign in</button>
       </form>
-      <button id="watch-approve" type="button">Approve</button>
       <script>
         const persist = new URLSearchParams(location.search).get("persist") === "1";
         if (persist && document.cookie.split("; ").includes("smoke_session=1")) {
@@ -124,9 +123,6 @@ async function runSmoke(brokerFile) {
             return;
           }
           if (persist) document.cookie = "smoke_session=1; path=/";
-          location.href = "/signed-in";
-        });
-        document.getElementById("watch-approve").addEventListener("click", () => {
           location.href = "/signed-in";
         });
       </script>
@@ -323,6 +319,9 @@ async function runSmoke(brokerFile) {
       tools?.tools?.some((tool) => tool.name === "extract"),
     "工具清单缺少 snapshot / extract",
   );
+  // 人工信号已删除，watch 仍在：清单 27 个工具，含 watch
+  assert(tools.tools.some((tool) => tool.name === "watch"), "工具清单缺少 watch");
+  assert(tools.tools.length === 27, `工具数不对：${tools.tools.length}`);
 
   const snapshot = await sessionCall(leaseA, a1, `/v1/sessions/${a1.session_id}/tools/snapshot`, {
     method: "POST",
@@ -701,7 +700,7 @@ async function runSmoke(brokerFile) {
   );
   assert(!loginSnapshot.text.includes(typedSecret), "snapshot 泄露了密码框内容");
 
-  // --- 抢前台开关：默认 daemon 拒绝 focus=true，窗口只以不抢焦点的方式出现 ---
+  // --- watch：默认 daemon 拒绝 focus=true；show 显示、再收起，事件留痕但没有人机信号 ---
   const focusRefused = await sessionCall(leaseB, b1, b1Path("/tools/watch"), {
     method: "POST",
     body: { show: true, focus: true },
@@ -709,6 +708,47 @@ async function runSmoke(brokerFile) {
   assert(
     focusRefused.status === 400 && focusRefused.text.includes("--allow-focus"),
     `默认 daemon 不该接受 focus=true：${focusRefused.status} ${focusRefused.text}`,
+  );
+
+  const watched = await sessionCall(leaseB, b1, b1Path("/tools/watch"), {
+    method: "POST",
+    body: { show: true, focus: false },
+  });
+  assert(watched.status === 200, `watch 失败：${watched.status} ${watched.text}`);
+  assert(watched.json.result.visible === true, "watch 没有把窗口显示出来");
+  assert(watched.json.result.window === "shown", "watch 结果没有回报 shown");
+
+  const watchedHidden = await sessionCall(leaseB, b1, b1Path("/tools/watch"), {
+    method: "POST",
+    body: { show: false },
+  });
+  assert(
+    watchedHidden.status === 200 &&
+      watchedHidden.json.result.visible === false &&
+      watchedHidden.json.result.window === "hidden",
+    `watch 收起失败：${watchedHidden.status} ${watchedHidden.text}`,
+  );
+
+  // --- 信号已删：wait_for 不再认 human，login 拒绝 watch 模式与遗留显示参数 ---
+  const removedHuman = await sessionCall(leaseB, b1, b1Path("/tools/wait_for"), {
+    method: "POST",
+    body: { human: true, timeout_ms: 600_000 },
+  });
+  assert(
+    removedHuman.status === 400 &&
+      removedHuman.json?.error?.code === "E_UNSUPPORTED" &&
+      removedHuman.text.includes("selector 或 text"),
+    `wait_for 的 human 条件已删除，应 400：${removedHuman.status} ${removedHuman.text}`,
+  );
+  const removedWatchLogin = await sessionCall(leaseB, b1, b1Path("/tools/login"), {
+    method: "POST",
+    body: { mode: "watch", timeout_ms: 180_000 },
+  });
+  assert(
+    removedWatchLogin.status === 400 &&
+      removedWatchLogin.json?.error?.code === "E_BAD_REQUEST" &&
+      removedWatchLogin.text.includes("watch 工具"),
+    `login 的 watch 模式已删除，应 400 并指向 watch 工具：${removedWatchLogin.status} ${removedWatchLogin.text}`,
   );
 
   // --- 导入必须显式给 domains；prune 默认只预览不删 ---
@@ -729,33 +769,23 @@ async function runSmoke(brokerFile) {
     `prune 预览失败：${prunePreview.status} ${prunePreview.text}`,
   );
 
-  const watched = await sessionCall(leaseB, b1, b1Path("/tools/watch"), {
-    method: "POST",
-    body: { show: true, focus: false },
-  });
-  assert(watched.status === 200, `watch 失败：${watched.status} ${watched.text}`);
-  assert(watched.json.result.visible === true, "watch 没有把窗口显示出来");
-
-  const watchLoginPromise = sessionCall(leaseB, b1, b1Path("/tools/login"), {
-    method: "POST",
-    body: { mode: "watch", timeout_ms: 30_000, focus: false },
-  });
-  await new Promise((resolve) => setTimeout(resolve, 800));
-  const approve = await sessionCall(leaseB, b1, b1Path("/tools/click"), {
-    method: "POST",
-    body: { selector: "#watch-approve" },
-  });
-  assert(approve.status === 200, `人工接管点击失败：${approve.status} ${approve.text}`);
-  const watchLogin = await watchLoginPromise;
-  assert(watchLogin.status === 200, `人工接管登录失败：${watchLogin.status} ${watchLogin.text}`);
-  assert(watchLogin.json.result.ok === true, `人工接管登录未通过：${watchLogin.json.result.reason}`);
-  assert(watchLogin.json.result.watch?.window === "hidden", "人工接管成功后窗口没有收起");
-
   const loginEvents = (await sessionCall(leaseB, b1, `/v1/sessions/${b1.session_id}/events?after=0`))
     .json;
   assert(
     !JSON.stringify(loginEvents).includes(typedSecret) && !JSON.stringify(loginEvents).includes("wrong-secret"),
     "事件流泄露了凭据",
+  );
+  // 事件流里没有人工信号的痕迹（watch 开合与 window.closed 是窗口状态，仍然合法）
+  for (const event of loginEvents.events) {
+    assert(
+      !event.type.startsWith("human."),
+      `事件流里出现了已删除的人机信号事件：${event.type}`,
+    );
+  }
+  assert(
+    loginEvents.events.some((event) => event.type === "watch.shown") &&
+      loginEvents.events.some((event) => event.type === "watch.hidden"),
+    "watch 开合没有留事件：watch.shown / watch.hidden 缺失",
   );
 
   const profileName = "smoke-work";
@@ -875,7 +905,6 @@ async function runSmoke(brokerFile) {
         login: {
           password_ok: goodLogin.json.result.ok,
           wrong_password_reason: badLogin.json.result.reason,
-          watch_ok: watchLogin.json.result.ok,
         },
         profile: {
           name: profileName,

@@ -5,7 +5,8 @@
 An agent browser runtime built on Electron + Chromium: a background daemon hands out
 port leases so several agents can drive isolated browser sessions at the same time —
 structured snapshots (iframes included), physical input, persistent login profiles,
-human handoff windows and a pass/fail verdict on every step. The same repository carries
+session windows that can be shown to a human without stealing focus (`watch`), and a
+pass/fail verdict on every step. The same repository carries
 the scripted web demo tool it grew out of: a Stage (what the audience sees) and a
 Recorder (fixed-spec capture) that split a web demo without forking the browser engine,
 with scene scripts, a Director console and a loopback control API on top.
@@ -93,7 +94,7 @@ The default recording shows no window, takes no focus and claims no Dock icon on
 | `npx electron . --mode=stage --window-mode=inactive` | visible Stage for manual browsing |
 | `npm run daemon` | malo-browser broker daemon handing out leases to agents |
 | `npm run smoke:malo -- <broker.json> <fixture-url>` | real multi-agent / multi-session path |
-| `npm run smoke:toolbar` | hidden check of the native handoff toolbar (title sync, right-click menu, human signals, back / forward / reload, zero extra renderer) |
+| `npm run smoke:toolbar` | hidden check of the session window's native title bar (title sync, right-click menu with navigation and editing, back / forward / reload, zero extra renderer) |
 | `npm run smoke:control -- report-review` | against a running control API: load scene -> record -> verify evidence |
 | `npm run package` | package an unpacked app under `dist/` (Apple Silicon: `dist/mac-arm64/Malo Browser.app`) |
 | `./scripts/run-phase0.sh` | Phase 0 primary evidence run (hidden + inactive) |
@@ -179,9 +180,10 @@ kernel boundary.
   real chain against it and stops it (fixture server needed:
   `python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`). A broker.json
   path as the first argument uses a daemon that is already running instead.
-- `npm run smoke:toolbar` builds and drives the native handoff toolbar (title, right-click
-  menu, human signals) in hidden windows; it reports whether the right-click path ran as
-  real input or fell back to a dispatched event (the screen may be locked).
+- `npm run smoke:toolbar` builds and drives the session window's native title bar (title
+  sync, right-click menu with navigation and editing — no signal items) in hidden windows;
+  it reports whether the right-click path ran as real input or fell back to a dispatched
+  event (the screen may be locked).
 - `npm run smoke:control -- report-review` talks to an already running control API; set
   `DEMO_CONTROL_URL` (default `http://127.0.0.1:7317`) and `DEMO_CONTROL_TOKEN` from
   `<out>/control.json`.
@@ -374,9 +376,7 @@ Status mapping on the lease endpoint: bad arguments, unknown tools, selector-not
 and navigation policy violations → 400; unknown session → 404; locked profile → 409;
 session cap → 429; navigation failure → 502; step timeout → 504; real server failures →
 500. Verdicts are not HTTP errors: a failed `assert` or `run_steps` is 200 with
-`result.ok: false`, and after the human clicks 暂停 (pause) or 停止 (stop) in the session
-window, page-changing tools answer 409 with `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`.
-The full contract is in [docs/malo-tools.md](docs/malo-tools.md).
+`result.ok: false`. The full contract is in [docs/malo-tools.md](docs/malo-tools.md).
 
 ### Profile login import
 
@@ -448,26 +448,22 @@ check. So for both `assert` and `run_steps`, read `result.ok` for the verdict:
 failures stay 5xx. Since 0.1.2 a failed `assert` is this 200 verdict; it used to be HTTP
 500.
 
-### Human handoff
+### Showing the page to a human
 
-Logins, QR codes and human checks should not be brute-forced by an agent. `watch` and
-`login` make "human takes over once, agent gets control back" a contract: the window
-appears with `showInactive` by default (no keyboard focus, no Space switch) and has only a
-native title bar: it shows the human state, the page title and its http(s) address.
-Right-clicking the page opens the handoff menu — 完成 (Done), 暂停 / 继续 (Pause / Resume)
-and 停止 (Stop) on top, then back / forward / reload, then the system's cut / copy / paste /
-select all. There is no address bar; the agent navigates. Done is what `wait_for
-{"human":true}` and a watch-mode `login` wait for. Pause and stop make every page-changing tool answer 409 until the human
-resumes or the agent closes the session, while observation tools keep working. `focus:
-true` is refused unless the daemon was started with `--allow-focus`; a human who wants
-the window in front clicks it or its Dock icon. Credentials live only in that call's
-memory: never written to disk, events or responses; password fields read `[redacted]`
-and `assert value` on a password input is rejected instead of compared. A successful
-`login` hides the handoff window again (unless `keep_visible: true`) and the agent keeps
-the same session; `watch` stays visible until it is hidden explicitly. Closing the window
-by hand does not end the session: the page is re-hosted in a hidden window and the next
-`watch` brings it back intact, centred once and then left where the human moved it. The
-login state survives only with a `profile`.
+`watch {"show": true}` shows the session's real page in a draggable, resizable window with
+a native title bar (page title and address). By default it does not steal keyboard focus;
+a human who wants it in front clicks the window or its Dock icon, or the agent can pass
+`focus: true` when the daemon runs with `--allow-focus`. The right-click menu only has
+back / forward / reload plus the system editing roles — no address bar, no human-signal
+items. Closing the window by hand does not end the session: the page is re-hosted in a
+hidden window and the next `watch` brings it back.
+
+Use it for the interactive parts a human must do themselves — logins, QR codes — while the
+agent waits; the login state lands in the session's `profile`. `login` only fills one-shot
+credentials, which live in that call's memory and are never written to disk, events or
+responses; its removed watch mode answers 400 with a pointer to `watch`. Login state
+survives only with a `profile`, and `POST /v1/profiles/:name/import` can seed one from a
+logged-in Chromium.
 
 ## Project layout
 
@@ -499,7 +495,7 @@ scripts/
   run-phase0.sh      # primary evidence reproduction
   malo-smoke.mjs     # multi-agent / multi-session daemon smoke
   control-smoke.mjs  # control API: load -> record -> evidence
-  toolbar-smoke.mjs  # native handoff toolbar: title, right-click menu, human signals
+  toolbar-smoke.mjs  # session window title bar: title sync, right-click menu (no signal items)
   malo-web-probe.mjs # site compatibility probe (captures + screenshots)
   compare.cjs        # SSIM comparison between two videos
 tests/unit/           # vitest: daemon, leases, sessions, tools, window and toolbar wiring
@@ -544,10 +540,9 @@ tests/python/         # offline tests for the Python client
   ended with its page. Either way, create a new one.
 - Daemon refuses to start -> another daemon owns that data directory; stop it or pass a
   different `--data-dir`.
-- `watch` / `login` returns 400 naming `--allow-focus` -> `focus: true` needs a daemon
-  started with that flag; otherwise the window is shown without taking focus.
-- 409 `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN` -> the human clicked pause or stop in the
-  session window; wait for resume, or finish up and close the session.
+- `watch` returns 400 naming `--allow-focus` -> `focus: true` needs a daemon started with
+  that flag; otherwise the window is shown without taking focus. `login` refuses
+  `focus` / `keep_visible` outright (its watch mode was removed in 0.4.0).
 - The client refuses to start because the running daemon is older than the repo while
   other agents still hold leases -> wait for them or stop it yourself; the error names
   the agents and the pid.
@@ -565,9 +560,9 @@ tests/python/         # offline tests for the Python client
   port when the daemon is started with `--remote-debugging-port`, which has no
   authentication.
 - Opens windows depending on mode: none by default in record / autorun / headless;
-  a visible, unfocused stage with `npm start`; the handoff window for `watch`/`login`.
+  a visible, unfocused stage with `npm start`; the session window shown by `watch`.
   Non-interactive macOS modes switch to the accessory activation policy and hide the
-  Dock icon; while any human-visible window is on screen the Dock icon is shown so a
+  Dock icon; while a human-visible window is on screen the Dock icon is shown so a
   buried window can be raised from the Dock, and it disappears again once none is left.
 - The malo daemon keeps running until stopped or idle for 30 minutes, writes
   `~/.malo-browser` (broker.json 0600, Chromium profile data, per-session
@@ -584,8 +579,7 @@ tests/python/         # offline tests for the Python client
 - Verified on macOS only; other platforms are untested.
 - Recording caps at 1920x1080 and a 30fps timeline; evidence self-checks enforce that.
 - Not a general-purpose browser: one page per session, no tabs, bookmarks or multi-tab
-  UI; the handoff window only has an address bar plus back/forward/reload and the three
-  handoff buttons.
+  UI; the session window has no address bar and no human-signal menu.
 - Loopback only: no remote access, no multi-user service, no approval flow or remote
   deployment. Profiles are shared by name across every agent on the machine.
 - The CDP debug port, when enabled, is unauthenticated: it exposes every session and
@@ -598,16 +592,22 @@ tests/python/         # offline tests for the Python client
   video continuously.
 - `network_capture` covers the page target only: requests from cross-process iframes and
   Service Workers are not captured. File upload inside a cross-origin iframe is refused.
-- Login handling is auto-detection plus selector overrides, not a per-site adapter layer.
-  Sites can block automated browsers at the network / challenge layer; see
-  [docs/malo-web-compat.md](docs/malo-web-compat.md).
+- Login handling is auto-detection plus selector overrides, not a per-site adapter layer;
+  login walls and human checks are not handled in the runtime (login state comes from
+  profiles and import). Sites can block automated browsers at the network / challenge
+  layer; see [docs/malo-web-compat.md](docs/malo-web-compat.md).
 - 0.1.x contract change: `assert` failures are HTTP 200 with `result.ok: false`, not
   HTTP 500. 0.2.0 contract changes: `snapshot`'s `interactive[].rect` x/y is the element
   center (it used to be the top-left corner), login import requires `domains`, and
   `focus: true` needs `--allow-focus`. 0.3.0: `POST /v1/leases` takes an optional
   `holder_pid` and the daemon releases such a lease seconds after that process exits
   (feature `lease.holder_exit`); the handoff window has no address bar any more —
-  完成 / 暂停 / 停止 live in its right-click menu.
+  完成 / 暂停 / 停止 live in its right-click menu. 0.4.0 contract change: the
+  human-signal layer is removed — the right-click menu's 完成 / 暂停 / 停止, the title's
+  human-state prefix, `wait_for {"human":true}`, `login mode=watch` and the 409 codes
+  `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`. `watch` itself stays a plain display tool:
+  show / hide, `focus` + `--allow-focus`, re-host after a manual close, and the
+  `--visible-grace-seconds` lease grace are unchanged.
 
 ## License
 

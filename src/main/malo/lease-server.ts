@@ -55,7 +55,6 @@ function statusFor(error: unknown): number {
   if (isDemoError(error)) {
     if (error.code === "E_SESSION_NOT_FOUND") return 404;
     if (error.code === "E_PROFILE_LOCKED") return 409;
-    if (error.code === "E_PAUSED_BY_HUMAN" || error.code === "E_STOPPED_BY_HUMAN") return 409;
     if (error.code === "E_RESOURCE_LIMIT") return 429;
     if (error.code === "E_IMPORT_SOURCE_UNREACHABLE") return 502;
     if (error.code === "E_IMPORT_EMPTY") return 400;

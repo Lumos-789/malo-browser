@@ -412,7 +412,7 @@ def acquire_lease(agent_id: str, required_tools: tuple[str, ...] = BASE_REQUIRED
 
     租约按「agent_id + 本进程持有者」发：同一进程里重复申请复用同一租约；不同进程
     即使同名也各拿各的，谁的 close/release 都不会放掉并行兄弟的会话。
-    默认起一条后台线程按租约 TTL 的三分之一续租：agent 想事情再久、人登录再慢，租约也不会
+    默认起一条后台线程按租约 TTL 的三分之一续租：agent 想事情再久，租约也不会
     因为「没发请求」过期；release() 时线程随之停止。
     """
     broker = ensure_daemon(log_path=log_path, debug_port=debug_port, broker_file=broker_file,
@@ -456,11 +456,10 @@ def import_profile_login(lease: "MaloLease", profile: str, cdp_url: str, domains
 
 
 def _default_call_timeout(tool: str, payload: dict | None) -> float:
-    """客户端等待时长不能短于 daemon 侧同一操作的最长等待，否则人还在登录客户端先超时。"""
+    """客户端等待时长不能短于 daemon 侧同一操作的最长等待，否则 daemon 还在等、客户端先超时。"""
     payload = payload or {}
     if tool == "login":
-        mode = payload.get("mode", "auto")
-        daemon_wait = payload.get("timeout_ms", 180_000 if mode == "watch" else 30_000)
+        daemon_wait = payload.get("timeout_ms", 30_000)
         return max(30, float(daemon_wait) / 1000 + 30)
     if tool == "run_steps":
         steps = payload.get("steps") or []

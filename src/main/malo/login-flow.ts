@@ -1,10 +1,5 @@
 import { DemoError } from "../../shared/errors";
-import type {
-  MaloLightObservation,
-  MaloLoginInput,
-  MaloLoginResult,
-  MaloWatchResult,
-} from "../../shared/malo";
+import type { MaloLightObservation, MaloLoginInput, MaloLoginResult } from "../../shared/malo";
 import { sleep } from "../tools";
 import { executeAction } from "./actions/run-action";
 import { observePage } from "./observation";
@@ -14,9 +9,24 @@ import { withTimeout } from "./timeouts";
 export async function runLogin(session: SessionInternals, input: MaloLoginInput): Promise<MaloLoginResult> {
   session.assertOpen();
   session.touch();
-  const requestedMode = input.mode ?? "auto";
-  if (requestedMode !== "auto" && requestedMode !== "password" && requestedMode !== "watch") {
-    throw new DemoError("E_BAD_REQUEST", "login.mode 只能是 auto / password / watch");
+  // watch 模式已删：调用方仍可能传旧值，宽类型比较后给出指向 watch 工具的 400
+  const requested = input.mode as string | undefined;
+  const requestedMode = requested ?? "auto";
+  if (requested === "watch") {
+    throw new DemoError(
+      "E_BAD_REQUEST",
+      "login 不再有 watch 模式：要把页面显示给人、由人自行登录，请调用 watch 工具；登录态落在会话指定的 profile 里",
+    );
+  }
+  const extra = input as unknown as { focus?: unknown; keep_visible?: unknown };
+  if (extra.focus !== undefined || extra.keep_visible !== undefined) {
+    throw new DemoError(
+      "E_BAD_REQUEST",
+      "login 不接受 focus / keep_visible：watch 模式已删除，显示页面请用 watch 工具",
+    );
+  }
+  if (requestedMode !== "auto" && requestedMode !== "password") {
+    throw new DemoError("E_BAD_REQUEST", "login.mode 只能是 auto / password");
   }
   const hasCredentials =
     typeof input.username === "string" &&
@@ -37,50 +47,43 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
       throw new DemoError("E_BAD_REQUEST", `login.${field} 必须是字符串`);
     }
   }
-  const mode = requestedMode === "auto" ? (hasCredentials ? "password" : "watch") : requestedMode;
-  if (mode === "password" && !hasCredentials) {
+  if (!hasCredentials) {
     throw new DemoError("E_BAD_REQUEST", "password 模式需要 username 和 password");
   }
-  session.assertFocusAllowed(input.focus === true);
-  const rawTimeout = Number(input.timeout_ms ?? (mode === "watch" ? 180_000 : 30_000));
+  const rawTimeout = Number(input.timeout_ms ?? 30_000);
   if (!Number.isFinite(rawTimeout) || rawTimeout < 1_000 || rawTimeout > 600_000) {
     throw new DemoError("E_BAD_REQUEST", "login.timeout_ms 必须是 1000-600000 的毫秒数");
   }
   const timeoutMs = Math.floor(Math.max(1_000, Math.min(600_000, rawTimeout)));
   const initialUrl = session.stage.view.webContents.getURL();
   session.record("login.started", {
-    mode,
+    mode: "password",
     profile: session.profile,
     has_username: typeof input.username === "string" && input.username !== "",
     has_password: typeof input.password === "string" && input.password !== "",
   });
 
-  let watchResult: MaloWatchResult | undefined;
-  if (mode === "watch") {
-    watchResult = await session.watch({ show: true, focus: input.focus === true });
-  }
-
   let attempts = 0;
   let waitReason = "timeout";
   try {
-    if (mode === "password") {
-      const fields = await findLoginFields(session, input);
-      if (fields.username === "" || fields.password === "") {
-        waitReason = "login_fields_not_found";
+    const fields = await findLoginFields(session, input);
+    if (fields.username === "" || fields.password === "") {
+      waitReason = "login_fields_not_found";
+    } else {
+      await executeAction(
+        session,
+        { type: "fill", selector: fields.username, text: input.username! },
+        10_000,
+      );
+      await executeAction(
+        session,
+        { type: "fill", selector: fields.password, text: input.password! },
+        10_000,
+      );
+      if (fields.submit === "") {
+        waitReason = "submit_button_not_found";
       } else {
-        await executeAction(session, 
-          { type: "fill", selector: fields.username, text: input.username! },
-          10_000,
-        );
-        await executeAction(session, 
-          { type: "fill", selector: fields.password, text: input.password! },
-          10_000,
-        );
-        if (fields.submit === "") {
-          waitReason = "submit_button_not_found";
-        } else {
-          await executeAction(session, { type: "click", selector: fields.submit }, 10_000);
-        }
+        await executeAction(session, { type: "click", selector: fields.submit }, 10_000);
       }
     }
     if (waitReason !== "login_fields_not_found" && waitReason !== "submit_button_not_found") {
@@ -93,31 +96,22 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
     session.record("login.action_error", { reason: waitReason });
   }
 
-  const ok = waitReason === "success" || waitReason === "human_done";
+  const ok = waitReason === "success";
   const observation = await observePage(session, "light", 2_000).catch(() => fallbackObservation(session));
-  if (watchResult) {
-    if (!ok && input.keep_visible !== true) {
-      // Keep a timed-out window visible so the human can continue; hide only after success.
-    } else if (ok && input.keep_visible !== true) {
-      session.stage.hide();
-      watchResult = { ...watchResult, visible: false, window: "hidden" };
-    }
-  }
   session.record("login.finished", {
-    mode,
+    mode: "password",
     ok,
     reason: waitReason,
     final_url: observation.url,
   });
   return {
-    mode,
+    mode: "password",
     ok,
     reason: waitReason,
     profile: session.profile,
     final_url: observation.url,
     title: observation.title,
-    credentials_used: mode === "password",
-    watch: watchResult,
+    credentials_used: true,
     attempts,
     observation,
   };
@@ -179,8 +173,6 @@ export async function waitForLogin(
   while (Date.now() < deadline) {
     session.assertOpen();
     attempts += 1;
-    // 人说做完了就是做完了：扫码、验证码、短信这些页面没法自己判定的登录，由人给结论
-    if (session.takeHumanDone()) return { attempts, reason: "human_done" };
     const state = await withTimeout(
       session.driver.evaluate<{
         url: string;

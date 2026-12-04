@@ -44,13 +44,13 @@ function fakeSession(): MaloToolSession {
       title: "",
       window: "shown",
     })),
-    login: vi.fn(async (input: { mode?: string }) => ({
-      mode: input.mode === "watch" ? "watch" : "password",
+    login: vi.fn(async () => ({
+      mode: "password",
       ok: true,
       reason: "success",
       final_url: "",
       title: "",
-      credentials_used: input.mode !== "watch",
+      credentials_used: true,
       attempts: 1,
       observation: { url: "", title: "", body_text: "" },
     })),
@@ -231,28 +231,81 @@ describe("malo-browser tool manifest", () => {
     await invokeMaloTool("close", {}, session);
     expect(session.close).toHaveBeenCalledOnce();
 
-    await invokeMaloTool("watch", { focus: false }, session);
+    await invokeMaloTool(
+      "login",
+      { mode: "password", username: "demo", password: "secret" },
+      session,
+    );
+    expect(session.login).toHaveBeenCalledWith({
+      mode: "password",
+      username: "demo",
+      password: "secret",
+      username_selector: undefined,
+      password_selector: undefined,
+      submit_selector: undefined,
+      success_url_contains: undefined,
+      success_selector: undefined,
+      error_selector: undefined,
+      timeout_ms: 30_000,
+    });
+
+    await invokeMaloTool("watch", { show: true, focus: false }, session);
     expect(session.watch).toHaveBeenCalledWith({
       show: true,
       focus: false,
       width: undefined,
       height: undefined,
     });
+  });
 
-    await invokeMaloTool(
-      "login",
-      { mode: "password", username: "demo", password: "secret" },
-      session,
-    );
-    expect(session.login).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mode: "password",
-        username: "demo",
-        password: "secret",
-        focus: false,
-        keep_visible: false,
-      }),
-    );
+  it("keeps login a password-only tool: watch mode is refused with a pointer to the watch tool", async () => {
+    const session = fakeSession();
+    await invokeMaloTool("login", { username: "demo", password: "secret", timeout_ms: 45_000 }, session);
+    expect(session.login).toHaveBeenCalledWith(expect.objectContaining({ mode: "auto", timeout_ms: 45_000 }));
+
+    // watch 模式与其遗留参数：点名指向 watch 工具，而不是含糊的「未知模式」
+    await expect(
+      invokeMaloTool("login", { mode: "watch", timeout_ms: 180_000 }, session),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("login 不再有 watch 模式"),
+    });
+    await expect(
+      invokeMaloTool("login", { username: "demo", password: "secret", keep_visible: true }, session),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("watch 工具"),
+    });
+    for (const mode of ["qr", ""]) {
+      await expect(invokeMaloTool("login", { mode, username: "demo", password: "secret" }, session)).rejects.toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining("mode 只能是 auto / password"),
+      });
+    }
+    expect(session.login).toHaveBeenCalledOnce();
+  });
+
+  it("manifest has no human-handoff surface but keeps watch as a plain display tool", () => {
+    expect(MALO_TOOL_NAMES.has("watch")).toBe(true);
+    const watch = MALO_TOOLS.find((tool) => tool.name === "watch")!;
+    expect(Object.keys(watch.input_schema.properties).sort()).toEqual(["focus", "height", "show", "width"]);
+    expect(MALO_TOOLS.find((tool) => tool.name === "wait_for")!.input_schema.properties).not.toHaveProperty("human");
+    const login = MALO_TOOLS.find((tool) => tool.name === "login")!.input_schema;
+    expect(login.properties.mode).toEqual({ type: "string", enum: ["auto", "password"], default: "auto" });
+    expect(login.properties).not.toHaveProperty("focus");
+    expect(login.properties).not.toHaveProperty("keep_visible");
+  });
+
+  it("keeps watch and login out of run_steps", async () => {
+    for (const [type, needle] of [
+      ["watch", "不能在 run_steps 内调用：watch"],
+      ["login", "不能在 run_steps 内调用：login"],
+    ] as const) {
+      await expect(invokeMaloTool("run_steps", { steps: [{ type }] }, fakeSession())).rejects.toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining(needle),
+      });
+    }
   });
 
   it("fails loud for bad arguments and unknown tools", async () => {

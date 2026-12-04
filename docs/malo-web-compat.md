@@ -41,7 +41,8 @@ Reddit 的 URL 带 `js_challenge=1` / `jsc_token`，等待后页面正常渲染�
 
 OpenStreetMap 的 `ERR_CONNECTION_TIMED_OUT` 是本机网络不可达，现放在
 `error.details.navigation.net_error`；NYT 的 403 + 滑块是站点侧挑战。前者查出口/DNS/代理，后者
-停止自动重试，转人工 `watch` / 登录态 session / 白名单站点。
+停止自动重试：运行时内不自动处理登录墙与人机校验，要人操作的页面可用 `watch` 显示给人自己操作；
+登录态通过档案与导入 provision 拿到，或换白名单站点。
 
 UA 不写死：它随 Electron 版本变化，以真机 `observe` 的 `runtime.user_agent` / `webdriver` 为准；
 malo-browser 不做 UA 伪装。

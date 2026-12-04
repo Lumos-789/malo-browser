@@ -173,59 +173,22 @@ app.whenReady()
       else {
         if (pops[0].window !== clickStage.window) failures.push("menu popped on a window other than the right-clicked one");
         // Electron 把 role 统一成小写：selectAll 存成 selectall
-        const expected = ["完成", "暂停", "停止", "后退", "前进", "重新加载", "cut", "copy", "paste", "selectall"];
-        if (menuShape(pops[0].items).join("|") !== expected.join("|")) {
-          failures.push(`menu is ${menuShape(pops[0].items).join("|")}`);
+        // 0.4.0 起菜单里没有信号项：只有翻页与页内编辑
+        const expected = ["后退", "前进", "重新加载", "cut", "copy", "paste", "selectall"];
+        const shape = menuShape(pops[0].items);
+        if (shape.join("|") !== expected.join("|")) {
+          failures.push(`menu is ${shape.join("|")}`);
+        }
+        for (const label of ["完成", "暂停", "继续", "停止"]) {
+          if (shape.includes(label)) {
+            failures.push(`menu still has the removed signal item ${label}`);
+          }
         }
       }
 
-      // 人给 agent 发信号：完成 / 暂停 / 继续 / 停止
-      at("human signals");
-      const signals = [];
-      const signalStage = new StageWindow({
-        width: 640,
-        height: 480,
-        showMode: "hidden",
-        toolbar: true,
-        title: "malo-browser - human-smoke",
-        partition: "toolbar-smoke-human",
-        onHumanSignal: (signal) => signals.push(signal),
-      });
-      await signalStage.view.webContents.loadURL(url("/a"));
-      const signalBar = signalStage.ensureToolbar();
-      let menu = signalBar.buildMenuTemplate();
-      itemNamed(menu, "完成").click();
-      itemNamed(menu, "暂停").click();
-      if (!(await waitFor(() => signals.length >= 2)) || signals.slice(0, 2).join(",") !== "done,pause") {
-        failures.push(`menu sent ${JSON.stringify(signals)} instead of done,pause`);
-      }
-      signalStage.setHumanState({ done: true, paused: false, stopped: false });
-      if (signalStage.window.getTitle() !== `[已完成] one — ${url("/a")}`) {
-        failures.push(`title after done: ${JSON.stringify(signalStage.window.getTitle())}`);
-      }
-      signalStage.setHumanState({ done: false, paused: true, stopped: false });
-      menu = signalBar.buildMenuTemplate();
-      if (itemNamed(menu, "暂停") !== undefined || itemNamed(menu, "继续") === undefined) {
-        failures.push("暂停 did not turn into 继续 while paused");
-      }
-      if (signalStage.window.getTitle() !== `[已暂停] one — ${url("/a")}`) {
-        failures.push(`title after pause: ${JSON.stringify(signalStage.window.getTitle())}`);
-      }
-      itemNamed(menu, "继续").click();
-      if (!(await waitFor(() => signals.includes("resume")))) failures.push("继续 was not sent");
-      signalStage.setHumanState({ done: false, paused: false, stopped: true });
-      menu = signalBar.buildMenuTemplate();
-      for (const label of ["完成", "暂停", "停止"]) {
-        if (itemNamed(menu, label)?.enabled !== false) failures.push(`${label} stays enabled after stop`);
-      }
-      if (signalStage.window.getTitle() !== `[已停止] one — ${url("/a")}`) {
-        failures.push(`title after stop: ${JSON.stringify(signalStage.window.getTitle())}`);
-      }
-      signalStage.close();
-
       // 翻页：后退 / 前进 / 重新加载
       at("back / forward / reload");
-      menu = bar.buildMenuTemplate();
+      let menu = bar.buildMenuTemplate();
       if (itemNamed(menu, "前进").enabled !== false) failures.push("前进 is enabled with no forward history");
       itemNamed(menu, "后退").click();
       if (!(await waitFor(() => page.getURL() === url("/a")))) failures.push(`后退 did not go back: ${page.getURL()}`);
@@ -302,9 +265,7 @@ app.whenReady()
           "zero-extra-renderer",
           "page-viewport-unchanged",
           "title-follows-page",
-          "right-click-menu",
-          "human-signals",
-          "title-shows-human-state",
+          "right-click-menu-without-signal-items",
           "back-forward-reload",
           "rehost-after-human-close",
         ],

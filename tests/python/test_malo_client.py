@@ -287,7 +287,9 @@ class TransportTests(ClientCase):
                 session.call("slow", {"timeout_ms": 800})
         finally:
             lease.release()
-        self.assertEqual(malo._default_call_timeout("login", {"mode": "watch"}), 210)
+        # login 只剩密码模式：默认 30 秒，已删除的 watch 模式不再享有 180 秒
+        self.assertEqual(malo._default_call_timeout("login", {}), 60)
+        self.assertEqual(malo._default_call_timeout("login", {"mode": "watch"}), 60)
         self.assertEqual(malo._default_call_timeout("login", {"timeout_ms": 600_000}), 630)
         self.assertEqual(
             malo._default_call_timeout("run_steps", {"steps": [

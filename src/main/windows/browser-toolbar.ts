@@ -4,40 +4,32 @@ import {
   type MenuItemConstructorOptions,
   type WebContentsView,
 } from "electron";
-import type { BrowserToolbarState, HumanPanelState } from "../../shared/toolbar";
-import type { HumanSignal } from "../malo/human-signals";
+import type { BrowserToolbarState } from "../../shared/toolbar";
 
-/** 窗口标题：人机状态 + 页面标题 + 地址。地址只认 http(s)——data: 与 about: 不是给人读的。 */
+/** 窗口标题：页面标题 + 地址。地址只认 http(s)——data: 与 about: 不是给人读的。 */
 export function formatWindowTitle(
   state: BrowserToolbarState,
-  human: HumanPanelState,
   fallback = "Malo",
 ): string {
-  const tags: string[] = [];
-  if (human.stopped) tags.push("已停止");
-  else if (human.paused) tags.push("已暂停");
-  else if (human.done) tags.push("已完成");
-  const prefix = tags.length > 0 ? `[${tags.join("·")}] ` : "";
   const title = state.title.trim();
   const url = state.url.trim();
   const address = /^https?:\/\//i.test(url) ? url : "";
   // 页面还没给出标题时 Chromium 先拿地址当临时标题（形如 example.com/a）：只显示地址，别闪一下「地址 — 地址」
   const untitled = title === "" || (address !== "" && address.includes(`://${title}`));
-  if (untitled) return `${prefix}${address || title || fallback}`;
-  return `${prefix}${title}${address === "" ? "" : ` — ${address}`}`;
+  if (untitled) return `${address || title || fallback}`;
+  return `${title}${address === "" ? "" : ` — ${address}`}`;
 }
 
 /**
  * 给人看的窗口工具条：原生标题栏 + 右键菜单，不占渲染进程。
  * 此前每个可见窗口顶上单独挂一条网页工具条，各养一个约 80 MB 的渲染进程；
  * Electron 里每个 WebContentsView 必然独占一个渲染进程（同源、同分区也不共享），省不掉只能拆。
+ * 菜单只有翻页与页内编辑：没有地址栏，导航交给 agent，也没有给人发信号的交接项。
  */
 export class BrowserToolbar {
   private window: BaseWindow | null;
   private readonly page: WebContentsView;
-  private readonly onHumanSignal?: (signal: HumanSignal) => void;
   private readonly fallbackTitle: string;
-  private human: HumanPanelState = { done: false, paused: false, stopped: false };
   private destroyed = false;
 
   constructor(
@@ -45,13 +37,11 @@ export class BrowserToolbar {
     options: {
       window?: BaseWindow | null;
       fallbackTitle?: string;
-      onHumanSignal?: (signal: HumanSignal) => void;
     } = {},
   ) {
     this.page = page;
     this.window = options.window ?? null;
     this.fallbackTitle = options.fallbackTitle ?? "Malo";
-    this.onHumanSignal = options.onHumanSignal;
     this.watchPage();
     this.syncTitle();
   }
@@ -75,22 +65,10 @@ export class BrowserToolbar {
     };
   }
 
-  /** 右键菜单：人给 agent 的信号在最上面，其次是翻页，最后是页内编辑。 */
+  /** 右键菜单：翻页 + 页内编辑。 */
   buildMenuTemplate(): MenuItemConstructorOptions[] {
     const s = this.state();
     return [
-      {
-        label: this.human.done ? "已完成" : "完成",
-        enabled: !this.human.done && !this.human.stopped,
-        click: () => this.humanSignal("done"),
-      },
-      {
-        label: this.human.paused ? "继续" : "暂停",
-        enabled: !this.human.stopped,
-        click: () => this.humanSignal(this.human.paused ? "resume" : "pause"),
-      },
-      { label: "停止", enabled: !this.human.stopped, click: () => this.humanSignal("stop") },
-      { type: "separator" },
       { label: "后退", enabled: s.canGoBack, click: () => this.back() },
       { label: "前进", enabled: s.canGoForward, click: () => this.forward() },
       { label: "重新加载", click: () => this.reload() },
@@ -100,17 +78,6 @@ export class BrowserToolbar {
       { role: "paste" },
       { role: "selectAll" },
     ];
-  }
-
-  humanSignal(signal: HumanSignal): void {
-    if (this.destroyed) return;
-    this.onHumanSignal?.(signal);
-  }
-
-  /** 会话把人机状态同步到标题与菜单（按钮可用性、暂停/继续的切换）。 */
-  setHuman(state: HumanPanelState): void {
-    this.human = { ...state };
-    this.syncTitle();
   }
 
   back(): void {
@@ -165,6 +132,6 @@ export class BrowserToolbar {
 
   private syncTitle(): void {
     if (this.destroyed || !this.window || this.window.isDestroyed()) return;
-    this.window.setTitle(formatWindowTitle(this.state(), this.human, this.fallbackTitle));
+    this.window.setTitle(formatWindowTitle(this.state(), this.fallbackTitle));
   }
 }

@@ -17,11 +17,9 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/snapshot \
 ```
 
 成功返回 `{ "tool": "...", "result": ... }`。参数错误、未知工具、选择器找不到返回 400 与
-`{ "ok": false, "error": { "code", "message", "details" } }`，服务内部异常为 5xx。两种情况**不是** HTTP 错误：
+`{ "ok": false, "error": { "code", "message", "details" } }`，服务内部异常为 5xx。有一种情况**不是** HTTP 错误：
 
 - 业务判决：`assert` 没通过、`run_steps` 有失败步骤都是 200，判决在 `result.ok`。
-- 人发的信号：人点了「暂停」「停止」之后 agent 再动页面，返回 409，`error.code` 是
-  `E_PAUSED_BY_HUMAN` 或 `E_STOPPED_BY_HUMAN`，`error.message` 写明了该等什么。
 
 其余状态码：session 不存在 → 404；profile 被占用 → 409；session 超上限 → 429；导航失败 → 502
 （`details.navigation` 带 `http_status`、`net_error`、`net_error_description`、`settle`）；步骤超时 → 504。
@@ -36,7 +34,8 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/snapshot \
 | 看页面 | `observe`、`snapshot`、`extract` |
 | 操作页面 | `click`、`fill`、`type`、`press`、`hover`、`drag`、`select`、`focus`、`scroll`、`scroll_into_view`、`upload_file` |
 | 等待与批量 | `wait_for`、`sleep`、`assert`、`run_steps` |
-| 人工交接 | `watch`、`login` |
+| 显示页面 | `watch` |
+| 登录 | `login` |
 | 网络与事件 | `network_capture`、`responses`、`events` |
 | 会话与档案 | `profiles`、`close` |
 
@@ -88,7 +87,7 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
 `run_steps` 把一串工具调用交给 daemon 顺序执行，默认遇错即停（`stop_on_failure: false` 可继续），把每一步
 的结果与错误写进 session `artifacts/` 下的 run report，返回 `{ ok, step_count, failed_step, steps, report_path }`。
 `run_steps`、`watch`、`login`、`profiles`、`close`、`network_capture`、`responses` 不能嵌进 `run_steps`
-（响应体永远不进 run report）。每一步都过人工信号的检查：人点了暂停，后面的步骤以 `E_PAUSED_BY_HUMAN` 失败。
+（响应体永远不进 run report）。
 
 ## 操作页面
 
@@ -110,7 +109,7 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
 - `upload_file`：把本机文件放到 `input[type=file]` 上（输入框可以不可见，页面需要时先点上传按钮）。
   同源 iframe 里可以传，跨域 iframe 明确拒绝（主页面碰不到它的文档）。
 - `history`：`back` / `forward` / `reload`。
-- `wait_for`：等 `selector`（`state` 为 attached / visible / hidden）、`text`，或 `human: true`（见下文人工交接）。
+- `wait_for`：等 `selector`（`state` 为 attached / visible / hidden）或 `text`。
 - `sleep`：固定等待，0–120 秒。
 
 ### 弹窗
@@ -120,68 +119,47 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
 怎么走。创建 session 时给 `"popup": "adopt"`，弹窗地址直接在当前页面打开（`adopted: true`），等价于「点开了
 新窗口的链接」。`about:blank#blocked` 这类没有地址的弹窗只拦不开。
 
-## 人工交接
+## 显示页面
 
-登录墙、扫码、人机校验不该让 agent 硬碰。`watch` 把真实页面显示给人（不抢焦点），右键菜单里的人机交接项
-让人的结论能直接传回 agent，`login` 负责登录这一种交接。
+`watch` 把会话的真实页面显示给人：默认以 `showInactive` 出现（不抢键盘焦点、不切 Space），
+窗口可拖动、可缩放，带原生标题栏。它只负责显示与收起，不承载任何「人给 agent 发信号」的机制——
+右键菜单里只有后退 / 前进 / 重新加载与系统的剪切 / 复制 / 粘贴 / 全选；没有地址栏，导航交给
+agent 的 `navigate`，也没有「完成 / 暂停 / 停止」这类信号项。
 
 ```bash
-# 把窗口显示给人；之后 agent 用 wait_for human 等人在窗口里右键选「完成」
 curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/watch \
   -H "x-malo-lease-token: $LEASE_TOKEN" -H "x-malo-session-token: $SESSION_TOKEN" \
   -H "content-type: application/json" -d '{"show":true}'
-
-curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/wait_for \
-  -H "x-malo-lease-token: $LEASE_TOKEN" -H "x-malo-session-token: $SESSION_TOKEN" \
-  -H "content-type: application/json" -d '{"human":true,"timeout_ms":600000}'
 ```
 
-### watch
+- `show: false` 收起；`width` / `height` 调整视口。返回 `{ visible, focused, url, title, window }`。
+- `focus: true` 被拒绝（400），除非 daemon 以 `--allow-focus` 启动——想看前台时人自己点窗口或 Dock 图标。
+- 标题栏实时显示「页面标题 — 地址」。
+- 人点红色关闭钮不结束会话：同一个页面视图换一个隐藏窗口接着托管，事件里记一条 `window.closed`，
+  下次 `watch` 原样弹回。窗口只在第一次显示时按「优先副屏、层叠错开」的规则落屏，之后位置归人管。
+- 会话摘要带 `visible`（窗口此刻是否显示在屏幕上）；事件流有 `watch.shown` / `watch.hidden`。
+  窗口正显示的会话不会被空闲回收，其租约另有 `--visible-grace-seconds` 宽限（见 malo-browser.md）。
+- 登录墙、扫码这类要人操作的页面：用 `watch` 显示出来让人自己操作，登录态落在会话指定的 `profile` 里。
 
-窗口默认以 `showInactive` 出现：不抢键盘焦点、不切 Space；带原生标题栏，可拖动缩放。`focus: true`
-被拒绝（400），除非 daemon 以 `--allow-focus` 启动——想看前台时人自己点窗口或 Dock 图标即可。
-`width` / `height` 调整视口。`show: false` 收起。
+## 登录
 
-人点红色关闭钮不结束会话：同一个页面视图换一个隐藏窗口接着托管，事件里记一条 `window.closed`，
-下次 `watch` 原样弹回。窗口只在第一次显示时摆到工作区正中，之后位置归人管。
-
-### 工具条
-
-窗口只有原生标题栏，没有网页工具条——每个可见窗口因此少养一个约 80 MB 的渲染进程。标题实时显示
-「[人机状态] 页面标题 — 地址」，人暂停时是「[已暂停] 回测对话 — 页面地址」这样的样子。在页面上**右键**弹出菜单：最上面是
-三个交接项，其后是后退 / 前进 / 重新加载，最后是系统的剪切 / 复制 / 粘贴 / 全选。没有地址栏，导航交给
-agent 的 `navigate`。
-
-| 菜单项 | 含义 | 对 agent 的影响 |
-|---|---|---|
-| 完成（点过显示「已完成」） | 「我做完了，可以继续」 | `wait_for human` 与 `login(mode=watch)` 取走这个信号后返回；取走即清零，下一轮交接还能再点 |
-| 暂停 / 继续 | 暂停期间先别动页面 | 暂停期间动作类工具返回 409 `E_PAUSED_BY_HUMAN`；观察、截图、读取类不受影响；点「继续」恢复 |
-| 停止 | 到此为止 | 终态：三个交接项全部变灰，之后动作类工具返回 409 `E_STOPPED_BY_HUMAN`，不再接受任何信号；agent 收尾并关闭会话 |
-
-session 摘要带 `human: { done, paused, stopped }`，标题与菜单随状态同步（可用性、暂停与继续的切换）。
-`navigate`、`actions`、`login` 与全部动作类工具都受暂停 / 停止约束；`wait_for` 与 `sleep` 不动页面，不受约束。
-
-### login
+运行时内不处理登录墙与人机校验：登录态通过档案与登录态导入 provision 拿到（见
+[malo-browser.md](malo-browser.md)）。`login` 只负责一种情况——agent 手里有一次性凭据，由它自动填。
+已删除的 watch 模式：`mode: "watch"` 或 `focus` / `keep_visible` 返回 400，提示改用 `watch` 显示页面、
+由人自行登录。
 
 ```bash
-# 账号密码：agent 提供一次性凭据
 curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/login \
   -H "x-malo-lease-token: $LEASE_TOKEN" -H "x-malo-session-token: $SESSION_TOKEN" \
   -H "content-type: application/json" -d '{"mode":"password","username":"demo","password":"secret"}'
-
-# 人工接管：窗口拉给人看，人登录后点「完成」即算成功
-curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/login \
-  -d '{"mode":"watch","timeout_ms":180000}'
 ```
 
-- `password` 模式自动识别用户名、密码和提交按钮，可用 `username_selector`、`password_selector`、`submit_selector` 覆盖。
-- `watch` 模式只把窗口显示给人，等结论。`reason` 为 `human_done` 表示人在右键菜单里点了「完成」——扫码、
-  验证码这类页面没法自己判定的登录，由人给结论。
+- 只有密码模式：`mode` 省略、`auto` 与 `password` 同义。必须同时给 `username` 和 `password`，否则 400。
+- 自动识别用户名、密码和提交按钮，可用 `username_selector`、`password_selector`、`submit_selector` 覆盖。
 - 页面自己判定成功时 `reason=success`：给了 `success_selector` 就只看它，给了 `success_url_contains`
   就只看 URL，两者都没给才退回「密码框消失 / URL 变化 / 页面出现退出登录等文本」的启发式。
 - 失败判定看 `error_selector` 或页面上的常见错误文案，返回 `reason=login_error` 而不是空转重试。
 - 凭据只存在于本次调用内存：不落盘、不进事件、不回显；密码框在快照里 `value` 为空串并标记 `sensitive: true`。
-- `login` 成功后窗口自动隐藏（`keep_visible: true` 可留给人继续操作）；超时的接管窗口不会自动关闭。
 - 登录态只有指定 `profile` 时才保留。
 
 ## 网络响应捕获（XHR / fetch）
@@ -258,5 +236,4 @@ session 关闭后仍在，供事后审计；写满 5 MiB 后只补一条 `event_
 `window.closed`、`navigation.*`（含 `popup_blocked` / `popup_adopted`）、`page.loading` / `page.loaded`、
 `console.error`、`renderer.gone`、`permission.granted` / `permission.denied`、`download.started` / `download.finished`、
 `observe.snapshot` / `observe.extract` / `observe.screenshot`、`action.started` / `action.completed` / `action.failed`、
-`assert.passed` / `assert.failed`、`run.finished`、`login.*`、`watch.shown` / `watch.hidden`、
-`human.done` / `human.paused` / `human.resumed` / `human.stopped` / `human.done_taken`。
+`assert.passed` / `assert.failed`、`run.finished`、`login.*`、`watch.shown` / `watch.hidden`。

@@ -1,10 +1,8 @@
 import { BaseWindow, WebContentsView, screen } from "electron";
 import type { Display, Rectangle } from "electron";
 import type { WindowMode } from "../../shared/types";
-import type { HumanPanelState } from "../../shared/toolbar";
 import { BrowserToolbar } from "./browser-toolbar";
 import { dockPresenceHidden, dockPresenceShown } from "./dock-presence";
-import type { HumanSignal } from "../malo/human-signals";
 
 export type StageOptions = {
   width: number;
@@ -21,14 +19,12 @@ export type StageOptions = {
    * 接着托管同一个页面视图：会话不随窗口结束，下次显示时页面原样还在。
    */
   onWindowClosed?: () => void;
-  /** 人在右键菜单里点了完成 / 暂停 / 继续 / 停止。 */
-  onHumanSignal?: (signal: HumanSignal) => void;
 };
 
 // 已经摆上台阶的窗口 → 台阶号。窗口销毁后查不到，台阶自然空出来；从没显示给人的隐藏窗口不在表里。
 const slots = new WeakMap<BaseWindow, number>();
 
-// 层叠时每级错开的距离：够露出下面窗口的标题栏（地址与人机状态都在标题里）
+// 层叠时每级错开的距离：够露出下面窗口的标题栏（页面标题与地址都在标题里）
 const CASCADE_STEP = 44;
 
 function nextSlot(): number {
@@ -170,18 +166,12 @@ export class StageWindow {
     return this.host;
   }
 
-  /** 把人机状态同步到窗口标题与右键菜单（按钮可用性、暂停/继续）。 */
-  setHumanState(state: HumanPanelState): void {
-    this.bar?.setHuman(state);
-  }
-
   /** 工具条按需创建：agent 驱动的隐藏会话不装标题同步与右键菜单。 */
   ensureToolbar(): BrowserToolbar | null {
     if (!this.options.toolbar || this.bar) return this.bar;
     this.bar = new BrowserToolbar(this.view, {
       window: this.host,
       fallbackTitle: this.options.title ?? "Malo",
-      onHumanSignal: this.options.onHumanSignal,
     });
     return this.bar;
   }

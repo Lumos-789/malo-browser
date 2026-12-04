@@ -30,7 +30,7 @@ function fakeSession(profile: string | null, pinned = false): BrowserSession {
     id,
     token: `token-${id}`,
     profile,
-    summary: () => ({ session_id: id, name: id, visible: false }),
+    summary: () => ({ session_id: id, name: id }),
     close: vi.fn(async () => undefined),
     isClosed: () => false,
     isPageLost: () => false,
@@ -303,26 +303,20 @@ describe("页面被外部销毁", () => {
 });
 
 describe("空闲回收与全局名额", () => {
-  it("有操作在进行或窗口显示给人看的 session 不算空闲，其余照常回收", async () => {
+  it("有操作在进行的 session 不算空闲，其余照常回收", async () => {
     const { manager } = await harness();
     const busy = fakeSession(null, true);
-    const watching = fakeSession(null, true);
     const idle = fakeSession(null, false);
     vi.mocked(BrowserSession.create).mockReset();
-    vi.mocked(BrowserSession.create)
-      .mockResolvedValueOnce(busy)
-      .mockResolvedValueOnce(watching)
-      .mockResolvedValueOnce(idle);
+    vi.mocked(BrowserSession.create).mockResolvedValueOnce(busy).mockResolvedValueOnce(idle);
     await manager.create({});
     await manager.create({});
-    await manager.create({});
-    for (const session of [busy, watching, idle]) {
+    for (const session of [busy, idle]) {
       vi.spyOn(session, "idleMs").mockReturnValue(10 * 60_000);
     }
 
     expect(await manager.reapIdle(300_000)).toEqual([idle.id]);
     expect(busy.close).not.toHaveBeenCalled();
-    expect(watching.close).not.toHaveBeenCalled();
     expect(idle.close).toHaveBeenCalledOnce();
   });
 

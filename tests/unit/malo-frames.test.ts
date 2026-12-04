@@ -244,6 +244,44 @@ describe("frame-aware actions", () => {
   });
 });
 
+describe("wait_for", () => {
+  it("waits for a selector inside the targeted iframe", async () => {
+    const inner = frame({ url: U1 });
+    inner.executeJavaScript.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const s = session([element(100, 50, 300, 200, U1)], [inner]);
+
+    await expect(executeAction(s, { type: "wait_for", selector: "#late", frame: 0 }, 2_000)).resolves.toBe(
+      "selector visible: #late",
+    );
+    expect(inner.executeJavaScript.mock.calls.map(([script]) => String(script)).join("\n")).toContain(
+      'document.querySelector("#late")',
+    );
+    // 等待发生在 iframe 里：顶层页面只被读了一次 iframe 列表
+    expect(s.driver.evaluate).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('querySelectorAll("iframe")'));
+  });
+
+  it("times out naming the iframe when the selector never shows up there", async () => {
+    const inner = frame({ url: U1 });
+    inner.executeJavaScript.mockResolvedValue(false);
+    const s = session([element(100, 50, 300, 200, U1)], [inner]);
+
+    await expect(executeAction(s, { type: "wait_for", selector: "#late", frame: 0, timeout_ms: 150 }, 2_000)).rejects.toMatchObject({
+      code: "E_STEP_TIMEOUT",
+      message: expect.stringContaining("第 0 个 iframe"),
+    });
+  });
+
+  it("human is no longer a condition: wait_for with only human is a missing-condition error", async () => {
+    const s = session([], []);
+
+    await expect(executeAction(s, { type: "wait_for", human: true } as never, 1_000)).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+      message: expect.stringContaining("wait_for 需要 selector 或 text"),
+    });
+    expect(s.driver.evaluate).not.toHaveBeenCalled();
+  });
+});
+
 describe("snapshot with iframes", () => {
   it("lists frames with their boxes and nests each frame's content", async () => {
     const grand = frame({ url: U3, content: { text: "grand text" } });

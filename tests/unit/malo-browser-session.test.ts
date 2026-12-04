@@ -64,10 +64,6 @@ const fake = vi.hoisted(() => {
       this.visible = false;
     }
     resize() {}
-    humanStates: Array<{ done: boolean; paused: boolean; stopped: boolean }> = [];
-    setHumanState(state: { done: boolean; paused: boolean; stopped: boolean }) {
-      this.humanStates.push({ ...state });
-    }
     isVisible() {
       return this.visible;
     }
@@ -183,6 +179,37 @@ describe("BrowserSession 进行中保护", () => {
   });
 });
 
+describe("BrowserSession 会话摘要与等待条件", () => {
+  it("摘要带档案、页面、可见性与权限，不再有人机状态字段", async () => {
+    const session = await newSession({ profile: "work", permissions: ["clipboard-read"] });
+
+    expect(session.summary()).toEqual({
+      session_id: session.id,
+      name: "s",
+      profile: "work",
+      url: "about:blank",
+      title: "",
+      created_at: session.createdAt,
+      last_used_at: expect.any(String),
+      visible: false,
+      permissions: ["clipboard-read"],
+    });
+    // 没调过 watch：事件流里没有窗口开合，更没有人机信号
+    expect(session.eventsAfter(0).events.map((event) => event.type)).toEqual(["session.created"]);
+    await session.close();
+  });
+
+  it("wait_for 只给 human（已删除的条件）时按缺条件报错，不再等任何人", async () => {
+    const session = await newSession();
+
+    await expect(session.act({ type: "wait_for", human: true } as never)).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+      message: expect.stringContaining("wait_for 需要 selector 或 text"),
+    });
+    await session.close();
+  });
+});
+
 describe("BrowserSession 窗口状态", () => {
   it("人关掉窗口后会话还在：记一条 window.closed，下次 watch 照常再弹出来", async () => {
     const session = await newSession();
@@ -209,10 +236,21 @@ describe("BrowserSession 窗口状态", () => {
     expect(session.summary().visible).toBe(false);
     await session.close();
   });
+
+  it("watch 开合在事件流里留 watch.shown / watch.hidden，但没有人机信号事件", async () => {
+    const session = await newSession();
+    await session.watch({ show: true });
+    await session.watch({ show: false });
+    const types = session.eventsAfter(0).events.map((event) => event.type);
+    expect(types).toContain("watch.shown");
+    expect(types).toContain("watch.hidden");
+    expect(types.some((type) => type.startsWith("human."))).toBe(false);
+    await session.close();
+  });
 });
 
 describe("BrowserSession 抢前台开关", () => {
-  it("默认拒绝 focus=true：窗口只以不抢焦点的方式出现，login 也一样", async () => {
+  it("默认拒绝 focus=true：窗口只以不抢焦点的方式出现；login 的 watch 模式与显示参数已删", async () => {
     const session = await newSession();
     const stage = stageOf(session);
 
@@ -221,9 +259,15 @@ describe("BrowserSession 抢前台开关", () => {
       message: expect.stringContaining("--allow-focus"),
     });
     expect(stage.visible).toBe(false);
-    await expect(session.login({ mode: "watch", focus: true })).rejects.toMatchObject({
+    await expect(session.login({ mode: "watch", focus: true } as never)).rejects.toMatchObject({
       code: "E_BAD_REQUEST",
-      message: expect.stringContaining("--allow-focus"),
+      message: expect.stringContaining("watch"),
+    });
+    await expect(
+      session.login({ mode: "password", username: "demo", password: "x", focus: true } as never),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("watch 工具"),
     });
     // 不带 focus 的请求照常
     expect(await session.watch({ show: true })).toMatchObject({ focused: false });
@@ -344,73 +388,7 @@ describe("BrowserSession 事件留档", () => {
   });
 });
 
-describe("BrowserSession 人的信号", () => {
-  it("暂停期间动作类操作被拦成 E_PAUSED_BY_HUMAN，观察类照常；点继续后恢复", async () => {
-    const session = await newSession();
-    const stage = stageOf(session);
-
-    session.humanSignal("pause");
-    await expect(session.navigate("https://example.com")).rejects.toMatchObject({
-      code: "E_PAUSED_BY_HUMAN",
-      message: expect.stringContaining("「继续」"),
-    });
-    await expect(session.act({ type: "click", selector: "#x" })).rejects.toMatchObject({
-      code: "E_PAUSED_BY_HUMAN",
-    });
-    // 等待不动页面：人点「完成」之后 agent 靠它把交接接回来
-    await expect(session.act({ type: "sleep", ms: 0 })).resolves.toBeDefined();
-    driverOf().evaluate.mockResolvedValue({ ...ASSERT_STATE, links: [], buttons: [], inputs: [], frames: [] });
-    await expect(session.snapshot({ max_chars: 0 })).resolves.toMatchObject({ url: "about:blank" });
-
-    session.humanSignal("resume");
-    driverOf().evaluate.mockResolvedValue({ ...ASSERT_STATE });
-    await expect(session.act({ type: "sleep", ms: 0 })).resolves.toBeDefined();
-    expect(session.summary().human).toEqual({ done: false, paused: false, stopped: false });
-    // 面板跟着状态走：暂停时推一次、继续时再推一次
-    expect(stage.humanStates.map((state) => state.paused)).toEqual([true, false]);
-    expect(session.eventsAfter(0).events.map((event) => event.type)).toEqual(
-      expect.arrayContaining(["human.paused", "human.resumed"]),
-    );
-    await session.close();
-  });
-
-  it("停止是终态：之后不能再操作页面，也收不到别的信号", async () => {
-    const session = await newSession();
-
-    session.humanSignal("stop");
-    session.humanSignal("resume");
-    session.humanSignal("done");
-    await expect(session.act({ type: "click", selector: "#x" })).rejects.toMatchObject({
-      code: "E_STOPPED_BY_HUMAN",
-      message: expect.stringContaining("「停止」"),
-    });
-    await expect(session.login({ mode: "watch" })).rejects.toMatchObject({ code: "E_STOPPED_BY_HUMAN" });
-    expect(session.summary().human).toEqual({ done: false, paused: false, stopped: true });
-    await session.close();
-  });
-
-  it("wait_for human 等到人点「完成」才返回，并且只消费一次", async () => {
-    const session = await newSession();
-    const pending = session.act({ type: "wait_for", human: true, timeout_ms: 5_000 });
-    await vi.waitFor(() => expect(session.isPinned()).toBe(true));
-
-    session.humanSignal("done");
-    await expect(pending).resolves.toBeDefined();
-    expect(session.summary().human?.done).toBe(false);
-
-    const second = session.act({ type: "wait_for", human: true, timeout_ms: 300 });
-    await expect(second).rejects.toMatchObject({ code: "E_STEP_TIMEOUT", message: expect.stringContaining("「完成」") });
-    await session.close();
-  });
-
-  it("wait_for human 不能带 frame", async () => {
-    const session = await newSession();
-    await expect(session.act({ type: "wait_for", human: true, frame: 0 } as never)).rejects.toMatchObject({
-      code: "E_BAD_REQUEST",
-    });
-    await session.close();
-  });
-
+describe("BrowserSession 页面权限", () => {
   it("页面权限默认全拒；点名放开的才放行，并留下 granted / denied 事件", async () => {
     const ask = (session: BrowserSession, permission: string) => {
       const partition = stageOf(session).view.webContents.session;

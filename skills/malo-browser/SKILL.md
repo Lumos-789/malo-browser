@@ -1,6 +1,6 @@
 ---
 name: malo-browser
-description: Install, configure, run and drive Malo Browser (Chinese name 马喽浏览器), an agent browser runtime and scripted web demo tool on Electron. The runtime is a background daemon that hands out isolated, profile-backed browser sessions which agents drive over loopback HTTP with 27 session tools (snapshot with iframe content, click/fill/type, assert, login handoff windows, network capture); the demo tool records hidden 1080p30 videos with evidence files. Use when the user says "malo-browser", "马喽浏览器", "马喽", "malo", "agent 浏览器", "演示浏览器", "网页演示录制", "场景演示", or asks to set up, run, drive or troubleshoot Malo Browser.
+description: Install, configure, run and drive Malo Browser (Chinese name 马喽浏览器), an agent browser runtime and scripted web demo tool on Electron. The runtime is a background daemon that hands out isolated, profile-backed browser sessions which agents drive over loopback HTTP with 27 session tools (snapshot with iframe content, click/fill/type, assert, one-shot credential login, network capture, and a watch window that shows the page to a human without stealing focus); the demo tool records hidden 1080p30 videos with evidence files. Use when the user says "malo-browser", "马喽浏览器", "马喽", "malo", "agent 浏览器", "演示浏览器", "网页演示录制", "场景演示", or asks to set up, run, drive or troubleshoot Malo Browser.
 metadata:
   short-description: Install and run the Malo agent browser runtime and demo tool; drive and troubleshoot it
 ---
@@ -85,19 +85,21 @@ How to drive a page well:
   `result.popup.url`; create the session with `"popup": "adopt"` to open such targets in
   the same page.
 
-Login walls and human checks — do not brute-force them:
+Showing the page to a human (logins, QR codes, anything interactive):
 
-- `watch {"show": true}` shows the real page in an inactive window (no focus steal). It has
-  only a native title bar (human state, page title, address) — no toolbar buttons. Tell the
-  human to **right-click the page**: 完成 / 暂停 / 停止 are the first three menu items.
-- Hand a task to the human with `wait_for {"human": true}`: it returns when they pick
-  完成 (Done) from that menu. `login` in `watch` mode does the same for logins
-  (`reason: human_done`).
-- 暂停 (Pause) and 停止 (Stop) make every page-changing tool answer 409
-  (`E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`); observation tools keep working. Wait for
-  the human, or close the session.
-- `login` in `password` mode fills one-shot credentials (kept in memory only) or waits for
-  the handoff. `focus: true` is refused unless the daemon runs with `--allow-focus`.
+- `watch {"show": true}` shows the session's real page in a draggable, resizable window with
+  a native title bar (page title and address); `{"show": false}` hides it. By default it
+  does not steal keyboard focus. Closing it by hand does not end the session; the next
+  `watch` brings the same page back. The right-click menu only has back / forward / reload
+  plus the system editing roles — no address bar, no human-signal items.
+- `focus: true` is refused unless the daemon runs with `--allow-focus`; a human who wants
+  the window in front clicks it or its Dock icon.
+- While a session window is on screen the session is not idle-reaped, and its lease gets
+  `--visible-grace-seconds` (default 30 min) before the daemon reclaims it.
+- Let the human do the interactive part themselves; the login state lands in the session's
+  `profile`. Login walls and human checks are not solved inside the runtime; `login` fills
+  one-shot credentials (kept in memory only, never stored in events or returned) and its
+  removed watch mode answers 400 with a pointer to `watch`.
 
 Persistent login state: create a session with `{"profile":"work"}` to keep cookies and
 storage across sessions and daemon restarts; without it the session closes anonymous.
@@ -169,8 +171,8 @@ A misspelled flag fails fast; `--help` prints the full reference.
   other agents, or stop the daemon yourself (the error names them and the pid).
 - `E_RESOURCE_LIMIT` (429) → the session cap named in the message is full; close sessions or
   raise the flag.
-- `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN` (409) → the human paused or stopped the session
-  from its window; wait for resume or close the session.
+- `watch` returning 400 naming `--allow-focus` → `focus: true` needs a daemon started with
+  that flag; otherwise the window appears without taking focus.
 - `E_SELECTOR_NOT_FOUND` mentioning an iframe → the `frame` index is stale; snapshot again.
 - `assert` is HTTP 200 with `result.ok: false` → the verdict; read `result.checks` and the
   failure screenshot.
@@ -183,5 +185,5 @@ A misspelled flag fails fast; `--help` prints the full reference.
 ```bash
 python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture   # in another terminal
 npm run smoke:malo        # starts an isolated throwaway daemon, runs the full chain, stops it
-npm run smoke:toolbar     # native handoff toolbar (title, right-click menu, human signals)
+npm run smoke:toolbar     # session window title bar (title sync, right-click menu, no signal items)
 ```

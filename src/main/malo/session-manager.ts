@@ -44,7 +44,7 @@ export class SessionManager {
       partitionsDir?: string;
       /** daemon 全局会话名额，各 lease 的 SessionManager 共用一份。 */
       budget?: SessionBudget;
-      /** daemon 是否以 --allow-focus 启动；只有那时 watch/login 的 focus=true 才被接受。 */
+      /** daemon 是否以 --allow-focus 启动；只有那时 watch 的 focus=true 才被接受。 */
       allowFocus?: boolean;
     },
   ) {

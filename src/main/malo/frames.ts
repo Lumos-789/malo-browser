@@ -120,7 +120,7 @@ export function frameContext(entry: FrameEntry): PageContext {
   };
 }
 
-export function mainContext(session: SessionInternals): PageContext {
+function mainContext(session: SessionInternals): PageContext {
   return {
     frame: null,
     evaluate: (expression) => session.driver.evaluate(expression),

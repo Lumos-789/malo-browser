@@ -2,12 +2,12 @@
 
 malo-browser 是给 agent 用的 Web 执行层：一个常驻后台 daemon 向多个 agent 分发端口租约，
 每个租约下可以创建多个互相隔离的浏览 session。它不是人类主浏览器，也不要求有可见窗口。
-agent 用 27 个 session 工具操作页面，工具的契约见 [malo-tools.md](malo-tools.md)。
+agent 用 26 个 session 工具操作页面，工具的契约见 [malo-tools.md](malo-tools.md)。
 
 - 多 agent 各自拿到稳定端口，不互相抢
 - 同一端口下多 session 的 cookies、页面、下载和日志互不串用
 - 默认后台运行，不抢焦点、不抢屏、不切换 Space
-- agent 能通过 HTTP 完成导航、观察、截图、iframe 内操作、登录交接与断言
+- agent 能通过 HTTP 完成导航、观察、截图、iframe 内操作、把页面显示给人（watch）、一次性凭据登录与断言
 
 ## 启动
 
@@ -31,7 +31,7 @@ Python 客户端 `clients/python/malo_client.py` 会在 daemon 不在时自动�
   "endpoint": "http://127.0.0.1:7410",
   "token": "<broker-token>",
   "pid": 1234,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "features": ["observe.screenshot_clip", "lease.holder", "lease.holder_exit"]
 }
 ```
@@ -65,7 +65,7 @@ electron . --mode=daemon \
 | `--profile-cache-idle-hours` | 72 | 启动时清掉多久没用过的 profile 的网页缓存；0 = 不清 |
 | `--profile-ttl-days` | 0 | 启动时删掉多久没用过的 profile（连同登录态）；默认不删 |
 | `--idle-exit-seconds` | 1800 | 无租约且无请求这么久就退出；0 = 不退出 |
-| `--allow-focus` | 关 | 允许 `watch` / `login` 的 `focus: true` 把窗口带到前台 |
+| `--allow-focus` | 关 | 允许 `watch` 的 `focus: true` 把窗口带到前台 |
 | `--proxy-server` | 无 | Chromium 代理，浏览器级，所有 session 生效 |
 | `--data-dir` | `~/.malo-browser` | 数据目录 |
 
@@ -86,7 +86,7 @@ daemon 的日志走 stderr；经 Python 客户端拉起时追加到 `<data-dir>/
 
 `/health`（broker 与每个 lease 都有）、`broker.json`、以及 `POST /v1/leases` 的响应都带：
 
-- `version`：包版本，例如 `0.3.0`
+- `version`：包版本，例如 `0.4.0`
 - `features`：能力清单，随工具 schema 自动推导（`observe.screenshot_clip`、`lease.holder`、
   `lease.holder_exit` = 持有者进程退出即回收租约）
 - `ttl_seconds`（仅租约响应）：本 daemon 的租约 TTL
@@ -105,7 +105,7 @@ TTL 到期就回收（默认 300s）。**任何通过鉴权的 lease 请求都�
 `/health` 不算活动（不需要鉴权，不能借它续命）。
 
 单条请求跑得比 TTL 长也一样安全：租约上**还有请求在处理中**时到期不回收，而是续一期，
-等这批请求回来再按常规回收（客户端活着在等结果，长批次、登录等待不该被腰斩）。
+等这批请求回来再按常规回收（客户端活着在等结果，长批次不该被腰斩）。
 窗口正显示给人的会话同理宽限：人还在登录、核对，5 分钟没发请求是常态——但客户端超过
 `--visible-grace-seconds` 还没动静就照常回收，免得客户端已经死了、窗口被人遗忘，租约永远收不回来。
 
@@ -203,15 +203,16 @@ curl -X POST http://127.0.0.1:7411/v1/sessions \
   artifacts/     # 失败截图、run report、events.jsonl
 ```
 
-`width` / `height` 是页面视口尺寸：人工接管窗口只有原生标题栏、不占用这两个值，截图也是
-`width` x `height`（乘以 DPR）。
+`width` / `height` 是页面视口尺寸，截图也是 `width` x `height`（乘以 DPR）。
 
-`GET /v1/sessions` 列出本租约的会话，每条带 `visible`（窗口此刻是否显示在屏幕上）、
-`human`（人在面板上发过的信号）与 `permissions`。关闭 session 时进行中的操作立刻以
+`GET /v1/sessions` 列出本租约的会话，每条带 `visible`（窗口此刻是否显示在屏幕上）与 `permissions`。关闭 session 时进行中的操作立刻以
 `E_SESSION_NOT_FOUND` 失败；页面在会话之外被关掉（典型：经调试口关掉页面目标）时会话自行结束，
 之后访问它得到 404 并说明原因。
 
 ## 登录态 profile
+
+登录墙与人机校验不在运行时内自动处理：要人操作的页面用 `watch` 显示给人自己操作，登录态靠
+profile 沉淀，或从已登录的 Chromium 导入（provision）。
 
 默认 session 是匿名的：关闭时清空 cookies 和 storage，下次要重新登录。
 需要跨 session、跨 daemon 重启保留登录态时，创建 session 时显式指定 `profile`：
@@ -286,23 +287,25 @@ curl -X POST http://127.0.0.1:7411/v1/profiles/work/import \
 
 ## 焦点与窗口
 
-daemon 在 macOS 使用 `accessory` 激活策略并隐藏 Dock，不创建可见窗口，不编程激活应用、
-不切换 Space。session 的 `WebContentsView` 放在隐藏 `BaseWindow` 中。人眼可见的窗口
-（`watch` / `login` 接管窗口）出现期间，Dock 会临时亮出图标，被别的应用挡住的窗口点 Dock
-图标即可调回最前——这是唯一的前台切换，且由用户点击触发；窗口全部收起后图标自动隐藏。
+daemon 在 macOS 使用 `accessory` 激活策略并隐藏 Dock，不编程激活应用、不切换 Space。
+session 的 `WebContentsView` 放在隐藏 `BaseWindow` 中；`watch` 把它显示给人（默认 `showInactive`，
+不抢键盘焦点、不切 Space），人可以拖动、缩放。可见窗口出现期间 Dock 会临时亮出图标，被挡住的
+窗口点 Dock 图标即可调回最前——这是唯一的前台切换，且由用户点击触发；窗口全部收起后图标自动隐藏。
 
-需要给人看的时候才进入 `watch` / `login`，其余时间只有隐藏窗口和按需截图。
-所有会出现在屏幕上的窗口一律带原生标题栏（可拖动、可缩放）。人工接管窗口没有网页工具条：标题栏实时显示
-`[人机状态] 页面标题 — 地址`，在页面上右键弹出菜单——最上面是给 agent 发信号的「完成 / 暂停 / 停止」，其后是
-后退 / 前进 / 重新加载，最后是系统的剪切 / 复制 / 粘贴 / 全选；没有地址栏，导航交给 agent（见
-[malo-tools.md](malo-tools.md#人工交接)）。工具条只是主进程里的标题同步与菜单，不占渲染进程：此前每个
-可见窗口顶上的网页工具条各养一个约 80 MB 的渲染进程。录制（`hidden` 模式）与截图产物只取页面内容，
+会话窗口带原生标题栏（可拖动、可缩放）：标题实时显示「页面标题 — 地址」，在页面上右键弹出菜单——
+后退 / 前进 / 重新加载，最后是系统的剪切 / 复制 / 粘贴 / 全选；没有地址栏，导航交给 agent 的
+`navigate`，也没有「完成 / 暂停 / 停止」这类给 agent 发信号的菜单项（0.4.0 删除，见 CHANGELOG）。
+工具条只是主进程里的标题同步与菜单，不占渲染进程。录制（`hidden` 模式）与截图产物只取页面内容，
 窗口是否有框不影响画面。
 
 窗口落屏：有副屏时优先落在副屏（主屏留给人手头的活），只有一块屏才用主屏。第一个窗口在该屏工作区正中，
 之后同时显示的窗口沿对角线逐级错开（每级 44px，够露出下面窗口的标题栏），右下放不下再往左上；关掉的窗口
 腾出的位置给下一个窗口复用。空隙不足时按剩余空隙缩小步长，哪一级都不出工作区。位置只在第一次显示时定，
 人拖动过的不被拉回来。层叠按 daemon 进程各自计数：另一个 data-dir 的 daemon（如录屏专用实例）与它同时显示时仍可能重叠。
+
+窗口正显示给人看的会话不会被空闲回收，其租约另有 `--visible-grace-seconds` 宽限（见上）。
+人点红色关闭钮不结束会话：页面换一个隐藏窗口接着托管，下次 `watch` 原样弹回。
+`focus: true` 需要 daemon 以 `--allow-focus` 启动，否则窗口只以不抢焦点的方式出现。
 
 隐藏页面不启用后台节流（`backgroundThrottling: false`）：无头录制与离屏交互要靠它保持定时器与动画
 照常运行，所以隐藏会话里的页面是按前台速度跑的。
@@ -314,7 +317,7 @@ npm run typecheck
 npm test              # vitest 单元测试 + Python 客户端的离线用例
 npm run test:client   # 只跑 Python 客户端这一套
 
-# 人工接管窗口原生工具条（标题 + 右键菜单 + 人机信号）的真实 Electron 行为，隐藏窗口即可跑完
+# 会话窗口原生标题栏（标题同步 + 右键菜单：导航与编辑项，无信号项）的真实 Electron 行为，隐藏窗口即可跑完
 npm run smoke:toolbar
 
 # daemon 全链路 smoke：默认自己起一个临时数据目录的隔离 daemon，跑完即停
@@ -328,10 +331,11 @@ npm run smoke:malo
 
 smoke 覆盖两个 agent、三个 session、导航隔离、轻量观察、截图、工具清单、snapshot / extract、
 fill 落地链、click text、drag、focus / hover / scroll、history、session token 越权拒绝、
-账号密码登录与错误凭据、人工接管登录、密码不回显、profile 登录态恢复与匿名隔离、
-role 组件、snapshot 裁剪、坐标口径、逐字键入与按键码、弹窗拦截与放行、事件留档、
-滚轮落点、同源 / 跨域 / 嵌套 iframe 的读取与操作、session 关闭、lease 释放和端口归还。
-多进程并行、长操作不被回收、启动清扫、人工信号、权限白名单这些走单元测试与工具条 smoke。
+账号密码登录与错误凭据、watch 显示与收起、已删信号入口的负向断言、密码不回显、
+profile 登录态恢复与匿名隔离、role 组件、snapshot 裁剪、坐标口径、逐字键入与按键码、
+弹窗拦截与放行、事件留档、滚轮落点、同源 / 跨域 / 嵌套 iframe 的读取与操作、session 关闭、
+lease 释放和端口归还。多进程并行、长操作不被回收、启动清扫、权限白名单、窗口标题与右键菜单
+这些走单元测试与工具条 smoke。
 
 ## 不做
 
@@ -340,4 +344,4 @@ role 组件、snapshot 裁剪、坐标口径、逐字键入与按键码、弹窗
 - 新的 1080p capture 实现
 - 把登录页做成可定制的站点适配层
 - 远程访问、跨用户服务化
-- 书签、标签栏、多标签页等人类浏览器功能（一个 session 一个页面；人工接管窗口只有地址栏与后退/前进/刷新）
+- 书签、标签栏、多标签页等人类浏览器功能（一个 session 一个页面；显示窗口没有地址栏，也没有信号菜单）

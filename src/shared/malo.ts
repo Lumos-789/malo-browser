@@ -18,10 +18,8 @@ export type MaloSessionSummary = {
   title: string;
   created_at: string;
   last_used_at: string;
-  /** 窗口此刻是否显示在屏幕上（watch / 登录接管打开的）。 */
+  /** 窗口此刻是否显示在屏幕上（watch 打开的）。 */
   visible: boolean;
-  /** 人在面板上发过的信号：done 等 agent 来取；paused / stopped 期间 agent 不能操作页面。 */
-  human?: { done: boolean; paused: boolean; stopped: boolean };
   /** 这个会话放开的页面权限。 */
   permissions?: string[];
 };
@@ -318,7 +316,7 @@ export type MaloRunReport = {
 };
 
 export type MaloLoginInput = {
-  mode?: "auto" | "password" | "watch";
+  mode?: "auto" | "password";
   username?: string;
   password?: string;
   username_selector?: string;
@@ -328,20 +326,17 @@ export type MaloLoginInput = {
   success_selector?: string;
   error_selector?: string;
   timeout_ms?: number;
-  focus?: boolean;
-  keep_visible?: boolean;
 };
 
 export type MaloLoginResult = {
-  mode: "password" | "watch";
+  mode: "password";
   ok: boolean;
-  /** success = 页面自己判定已登录；human_done = 人在面板上点了「完成」。 */
+  /** success = 页面自己判定已登录。 */
   reason: string;
   profile: string | null;
   final_url: string;
   title: string;
   credentials_used: boolean;
-  watch?: MaloWatchResult;
   attempts: number;
   observation: MaloLightObservation;
 };
@@ -446,8 +441,6 @@ export type MaloWaitAction = FrameTarget & {
   type: "wait_for";
   selector?: string;
   text?: string;
-  /** 等人在 watch 窗口的右键菜单里点「完成」。 */
-  human?: boolean;
   state?: "attached" | "visible" | "hidden";
   timeout_ms?: number;
 };

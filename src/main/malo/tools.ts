@@ -240,8 +240,16 @@ export async function invokeMaloTool(
       break;
     case "login": {
       const mode = args.mode ?? "auto";
-      if (mode !== "auto" && mode !== "password" && mode !== "watch") {
-        throw bad("mode 只能是 auto / password / watch");
+      if (mode === "watch") {
+        throw bad(
+          "login 不再有 watch 模式：要把页面显示给人、由人自行登录，请调用 watch 工具；登录态落在会话指定的 profile 里",
+        );
+      }
+      if (args.focus !== undefined || args.keep_visible !== undefined) {
+        throw bad("login 不接受 focus / keep_visible：watch 模式已删除，显示页面请用 watch 工具");
+      }
+      if (mode !== "auto" && mode !== "password") {
+        throw bad("mode 只能是 auto / password");
       }
       result = await session.login({
         mode,
@@ -253,9 +261,7 @@ export async function invokeMaloTool(
         success_url_contains: readString(args, "success_url_contains", false),
         success_selector: readString(args, "success_selector", false),
         error_selector: readString(args, "error_selector", false),
-        timeout_ms: readInteger(args, "timeout_ms", mode === "watch" ? 180_000 : 30_000, 1_000, 600_000),
-        focus: args.focus === true,
-        keep_visible: args.keep_visible === true,
+        timeout_ms: readInteger(args, "timeout_ms", 30_000, 1_000, 600_000),
       });
       break;
     }
@@ -313,8 +319,8 @@ export function assertFailureResult(error: unknown): MaloAssertFailure | null {
 
 // network_capture and responses are session controls; responses also carries
 // body text, which must never reach the run report written by run_steps.
-// login is blocked because it can open a handoff window (mode=watch) and type
-// credentials, which a batch run must not do silently.
+// watch drives the window and login types credentials — neither belongs in a
+// batch run silently.
 const RUN_STEP_BLOCKED = new Set([
   "run_steps",
   "close",

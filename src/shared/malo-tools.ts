@@ -311,11 +311,6 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         text: { type: "string" },
         state: { type: "string", enum: ["attached", "visible", "hidden"], default: "visible" },
         timeout_ms: { type: "integer", minimum: 0, maximum: 120000, default: 10000 },
-        human: {
-          type: "boolean",
-          description:
-            "Wait until the human right-clicks the session window and picks 完成 (Done). Pair it with watch: show the window, let the human work, then wait_for human to pick the handoff back up.",
-        },
         ...FRAME_TARGET_PROPERTIES,
       },
       additionalProperties: false,
@@ -443,7 +438,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
   {
     name: "watch",
     description:
-      "Show or hide the session window for a human. The window appears inactive and never steals focus. focus=true is refused unless the daemon runs with --allow-focus; a human who wants the window in front clicks it or its Dock icon.",
+      "Show or hide the session window for a human: the real page appears without stealing keyboard focus, in a draggable, resizable window with a native title bar (page title and address; the right-click menu only has navigation and editing, no address bar). Closing it by hand does not end the session. focus=true is refused unless the daemon runs with --allow-focus; a human who wants the window in front clicks it or its Dock icon.",
     input_schema: {
       type: "object",
       properties: {
@@ -458,11 +453,11 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
   {
     name: "login",
     description:
-      "Log in with one-shot credentials or hand off to a human for QR/login. Credentials are used in memory only and are never stored in events or returned.",
+      "Log in with one-shot credentials. Credentials are used in memory only and are never stored in events or returned. To let a human do the interactive part themselves, show the page with watch instead.",
     input_schema: {
       type: "object",
       properties: {
-        mode: { type: "string", enum: ["auto", "password", "watch"], default: "auto" },
+        mode: { type: "string", enum: ["auto", "password"], default: "auto" },
         username: { type: "string" },
         password: { type: "string", description: "One-shot secret; not persisted." },
         username_selector: { type: "string" },
@@ -472,16 +467,6 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         success_selector: { type: "string" },
         error_selector: { type: "string" },
         timeout_ms: { type: "integer", minimum: 1000, maximum: 600000, default: 30000 },
-        focus: {
-          type: "boolean",
-          default: false,
-          description: "Only used in watch mode; refused unless the daemon runs with --allow-focus.",
-        },
-        keep_visible: {
-          type: "boolean",
-          default: false,
-          description: "Keep the watch window visible after success.",
-        },
       },
       additionalProperties: false,
     },
