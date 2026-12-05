@@ -53,13 +53,17 @@ source.
 - ZCode plugin: `.zcode-plugin/plugin.json` (name `malo-browser`, version kept in sync
   with the repo), skill `skills/malo-browser/SKILL.md` (install / configure /
   troubleshoot; it does not reimplement the product), icon
-  `assets/malo-browser/icon.png` (512x512). With the `dev-oss-projects` marketplace
-  registered: `zcode plugins install malo-browser@dev-oss-projects -s user`.
+  `assets/malo-browser/icon.png` (512x512). The repository root carries its own
+  marketplace catalog `marketplace.json`, so add the repo itself as a plugin marketplace:
+  Plugin Marketplace → Add Plugin Marketplace → `Lumos-789/malo-browser` → install
+  `malo-browser`; command-line equivalent `zcode plugins install malo-browser@malo-browser -s user`.
 - DSH bundle: `package.json` declares `dsh.bundle` (patch -> repo-root
   `cordis.patch.yml`) and `index.js` mounts `skills/` through `bundledSkillDir`.
   `engines.dsh` and the optional `@deepseek-ai/*` peerDependencies are in
   `package.json`; because the peer is optional, it does not affect `npm install` for the
-  Electron app.
+  Electron app. DSH needs the **prebuilt** bundle (installing straight from the repo lacks
+  the compiled output); every Release ships `malo-browser-<version>-dsh.tgz`:
+  `dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v<version>/malo-browser-<version>-dsh.tgz`.
 
 ## Run
 

@@ -9,7 +9,7 @@
 把网页演示拆成 Stage（给观众看）和 Recorder（固定规格录制），不 fork 浏览器内核，
 演示流程用场景脚本编排，配 Director 控制台与本地控制 API。
 
-当前仓库是 0.2.x 的可工作原型：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
+当前版本 0.4.0：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
 证据文件、最小 `.app`，以及[agent 运行时](#malo-browseragent-运行时)。
 
 ## 安装
@@ -46,12 +46,16 @@ npm run build
 
 - ZCode 插件：`.zcode-plugin/plugin.json`（名称 `malo-browser`，版本与主仓一致），
   技能 `skills/malo-browser/SKILL.md`（安装 / 配置 / 排障型，不复制产品逻辑），
-  图标 `assets/malo-browser/icon.png`（512x512）。已注册 `dev-oss-projects` 市场时：
-  `zcode plugins install malo-browser@dev-oss-projects -s user`。
+  图标 `assets/malo-browser/icon.png`（512x512）。本仓库根目录自带市场清单
+  `marketplace.json`，直接把仓库当插件市场添加即可：
+  插件市场 → 添加插件市场 → 填 `Lumos-789/malo-browser` → 安装 `malo-browser`；
+  命令行等价写法 `zcode plugins install malo-browser@malo-browser -s user`。
 - DSH bundle：`package.json` 声明 `dsh.bundle`（patch 指向仓根 `cordis.patch.yml`），
   `index.js` 用 `bundledSkillDir` 挂载 `skills/`。`engines.dsh` 与
   `@deepseek-ai/*` peerDependencies 也在 `package.json`；peer 声明为 optional，
-  不影响本仓作为 Electron 应用的 `npm install`。
+  不影响本仓作为 Electron 应用的 `npm install`。DSH 需要**预构建**安装包（直接从仓库装会缺
+  编译产物），每个 Release 附带 `malo-browser-<版本>-dsh.tgz`：
+  `dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v<版本>/malo-browser-<版本>-dsh.tgz`。
 
 ## 运行
 
