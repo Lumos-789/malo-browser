@@ -571,9 +571,10 @@ tests/python/         # Python 客户端的离线用例
   `wait_for {"human":true}`、`login mode=watch` 与 409 错误码
   `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`。`watch` 本身保留为纯显示工具：显示 / 收起、
   `focus` + `--allow-focus`、人关窗后的换窗续活、`--visible-grace-seconds` 租约宽限均不变。
-  0.4.1 收紧三处：`login` 对语法非法的选择器直接 400（不碰页面），不带凭据时报错指向 `watch`；
+  0.4.1 收紧四处：`login` 对语法非法的选择器直接 400（不碰页面），不带凭据时报错指向 `watch`；
   `upload_file` 对不存在、是目录或不可读的路径返回 400，不再报假成功；`wait_for.timeout_ms`
-  按清单以 120000 为上界。
+  按清单以 120000 为上界；`extract` 的 `html` 与 `attributes` 两个模式对密码框的 `value` 返回
+  `[redacted]`，与 `text` 一致（受控输入框会把输入写回该属性，此前原样带出）。
 
 ## 许可
 

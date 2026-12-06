@@ -40,6 +40,8 @@ export async function extractElements(session: SessionInternals, input: ExtractI
     const attributes = ${JSON.stringify(attributes)};
     const clean = (value) => String(value || "").replace(/\\s+/g, " ").trim();
     const clip = (value, size) => value.length > size ? value.slice(0, size) : value;
+    // 受控组件（React 一类）会把密码框的实时值写回 value 属性，所以读属性与序列化也要挡
+    const isPassword = (el) => el.tagName === "INPUT" && el.type === "password";
     const selectorFor = (el) => {
       if (el.getAttribute("data-demo-id")) return '[data-demo-id="' + CSS.escape(el.getAttribute("data-demo-id")) + '"]';
       if (el.id) return "#" + CSS.escape(el.id);
@@ -59,12 +61,17 @@ export async function extractElements(session: SessionInternals, input: ExtractI
     const matches = nodes.map((el) => {
       const item = { selector: selectorFor(el), tag: el.tagName.toLowerCase(), visible: visible(el) };
       if (mode === "text") {
-        const raw = el.tagName === "INPUT" && el.type === "password"
-          ? "[redacted]"
-          : (el.innerText || el.textContent || el.value || "");
+        const raw = isPassword(el) ? "[redacted]" : (el.innerText || el.textContent || el.value || "");
         item.text = clip(clean(raw), maxChars);
       }
-      if (mode === "html") item.html = clip(el.outerHTML || "", maxChars);
+      if (mode === "html") {
+        // 在副本上改写：不碰真节点，也不执行页面里自定义元素的构造函数（同文档 cloneNode 会）
+        const copy = document.implementation.createHTMLDocument("").importNode(el, true);
+        for (const node of [copy].concat(Array.from(copy.querySelectorAll("input")))) {
+          if (isPassword(node) && node.hasAttribute("value")) node.setAttribute("value", "[redacted]");
+        }
+        item.html = clip(copy.outerHTML || "", maxChars);
+      }
       if (mode === "rect") {
         const box = el.getBoundingClientRect();
         item.rect = {
@@ -78,10 +85,12 @@ export async function extractElements(session: SessionInternals, input: ExtractI
       }
       if (mode === "attributes") {
         const picked = {};
+        const password = isPassword(el);
         const names = attributes.length > 0 ? attributes : Array.from(el.attributes).map((attr) => attr.name);
         for (const name of names) {
           const value = el.getAttribute(name);
-          if (value !== null) picked[name] = clip(value, 1000);
+          if (value === null) continue;
+          picked[name] = password && name.toLowerCase() === "value" ? "[redacted]" : clip(value, 1000);
         }
         item.attributes = picked;
       }

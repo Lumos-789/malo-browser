@@ -1,0 +1,9 @@
+{
+  "allow": [
+    {
+      "rule": "email",
+      "path": "tests/unit/malo-navigation.test.ts",
+      "reason": "Navigation-gate test data. A URL whose real host hides behind its userinfo part matches the email rule. The tree uses a reserved host now, but commit 1166dd9 in the history carries the earlier spelling, and the gate scans the added lines of every commit it publishes."
+    }
+  ]
+}

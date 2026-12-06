@@ -113,6 +113,10 @@ async function runSmoke(brokerFile) {
         if (persist && document.cookie.split("; ").includes("smoke_session=1")) {
           location.replace("/signed-in?restored=1");
         }
+        // 受控组件（React 一类）会把输入写回 value 属性，这里照做，好让 html / attributes 的脱敏有东西可挡
+        document.getElementById("password").addEventListener("input", (event) => {
+          event.target.setAttribute("value", event.target.value);
+        });
         document.getElementById("login").addEventListener("submit", (event) => {
           event.preventDefault();
           const ok =
@@ -708,6 +712,20 @@ async function runSmoke(brokerFile) {
     `extract 没有脱敏密码框（status=${loginExtract.status}）`,
   );
   assert(!loginExtract.text.includes(typedSecret), "extract 泄露了密码框内容");
+  // 登录页已把输入写回 value 属性：html 与 attributes 两个模式同样不能带出密码
+  for (const body of [
+    { selector: "#password", mode: "html", all: false },
+    { selector: "#password", mode: "attributes", attributes: ["value"], all: false },
+    { selector: "#login", mode: "html", all: false },
+  ]) {
+    const reflected = await sessionCall(leaseB, b1, b1Path("/tools/extract"), { method: "POST", body });
+    assert(
+      reflected.status === 200 &&
+        reflected.text.includes("[redacted]") &&
+        !reflected.text.includes(typedSecret),
+      `extract 的 ${body.mode} 模式没有脱敏密码框（status=${reflected.status}）`,
+    );
+  }
 
   // --- watch：默认 daemon 拒绝 focus=true；show 显示、再收起，事件留痕但没有人机信号 ---
   const focusRefused = await sessionCall(leaseB, b1, b1Path("/tools/watch"), {
@@ -741,7 +759,7 @@ async function runSmoke(brokerFile) {
   // --- 信号已删：wait_for 不再认 human，login 拒绝 watch 模式与遗留显示参数 ---
   const removedHuman = await sessionCall(leaseB, b1, b1Path("/tools/wait_for"), {
     method: "POST",
-    body: { human: true, timeout_ms: 600_000 },
+    body: { human: true },
   });
   assert(
     removedHuman.status === 400 &&

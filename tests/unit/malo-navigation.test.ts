@@ -42,7 +42,7 @@ describe("validateUrl：导航只放行不带凭据的 http/https", () => {
   it.each([
     "https://user:pass@example.com/",
     "http://user@example.com/",
-    "https://example.com:8080@evil.example/",
+    "https://example.com:8080@sub.example.com/",
   ])("拒绝 %s：URL 里不许带 credentials", (raw) => {
     expect(refused(raw)).toMatchObject({
       code: "E_NAV_BLOCKED",

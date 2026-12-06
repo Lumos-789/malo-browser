@@ -638,11 +638,13 @@ tests/python/         # offline tests for the Python client
   human-state prefix, `wait_for {"human":true}`, `login mode=watch` and the 409 codes
   `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`. `watch` itself stays a plain display tool:
   show / hide, `focus` + `--allow-focus`, re-host after a manual close, and the
-  `--visible-grace-seconds` lease grace are unchanged. 0.4.1 tightens three tools:
+  `--visible-grace-seconds` lease grace are unchanged. 0.4.1 tightens four tools:
   `login` answers 400 for a malformed selector before touching the page and points a
   credential-less call at `watch`; `upload_file` answers 400 for a path that is missing,
   a directory or unreadable instead of reporting a false success; `wait_for.timeout_ms`
-  is capped at 120000 as the manifest says.
+  is capped at 120000 as the manifest says; `extract`'s `html` and `attributes` modes
+  return `[redacted]` for a password field's `value`, as `text` always did (a controlled
+  input writes the typed value back to that attribute).
 
 ## License
 

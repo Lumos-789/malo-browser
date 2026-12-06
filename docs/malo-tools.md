@@ -72,7 +72,8 @@ landmark、可交互元素（带选择器与矩形）、role 组件、iframe、d
   列表正在变化时 `frames: []` 且 `frames_error` 说明原因。
 
 `extract` 做定向读取：`selector` 加 `mode`（`text` / `html` / `attributes` / `rect`），`all: false` 只取第一个
-（默认取前 50 个），`attributes` 指定要读的属性。密码框的值永远读不到（`[redacted]`）。
+（默认取前 50 个），`attributes` 指定要读的属性。密码框（原生 `input[type=password]`）的值读不到：`text` 返回
+`[redacted]`，`html` 与 `attributes` 里的 `value` 同样换成 `[redacted]`（受控组件会把输入写回 `value` 属性）。
 
 ## 验证
 
