@@ -4,7 +4,7 @@
     {
       "name": "malo-browser",
       "source": "./",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "description": "Agent browser runtime and scripted web demo tool: a daemon hands out port leases with isolated, profile-backed browser sessions that agents drive through 27 session tools (snapshots with iframe content, typed input, one-shot credential login, network capture, and a watch window that can show the page to a human without stealing focus), plus a visible Electron stage, hidden 1080p30 recording with evidence files, a director console and a loopback control API.",
       "displayName": "Malo Browser",
       "displayName_i18n": {

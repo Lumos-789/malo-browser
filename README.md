@@ -11,7 +11,7 @@ the scripted web demo tool it grew out of: a Stage (what the audience sees) and 
 Recorder (fixed-spec capture) that split a web demo without forking the browser engine,
 with scene scripts, a Director console and a loopback control API on top.
 
-This is a working prototype (0.2.x): hidden recording, physical CDP input, an overlay,
+This is a working prototype (0.4.1): hidden recording, physical CDP input, an overlay,
 1080p30 output, evidence files, a minimal `.app`, and the
 [agent runtime](#malo-browser-agent-runtime).
 
@@ -619,7 +619,7 @@ tests/python/         # offline tests for the Python client
   human-state prefix, `wait_for {"human":true}`, `login mode=watch` and the 409 codes
   `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`. `watch` itself stays a plain display tool:
   show / hide, `focus` + `--allow-focus`, re-host after a manual close, and the
-  `--visible-grace-seconds` lease grace are unchanged. 0.4.0 also tightens three tools:
+  `--visible-grace-seconds` lease grace are unchanged. 0.4.1 tightens three tools:
   `login` answers 400 for a malformed selector before touching the page and points a
   credential-less call at `watch`; `upload_file` answers 400 for a path that is missing,
   a directory or unreadable instead of reporting a false success; `wait_for.timeout_ms`

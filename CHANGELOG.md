@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.4.1
+
+0.4.0 发布后一轮深度审查的修复：七处缺陷，工具清单、事件名与能力清单不变。其中三处收紧落在文档早已写明、
+实现却没做到的地方——选择器语法错误回 400、参数上界、不报假成功。
+
+- **Python 客户端在全新克隆里能走通主路径。**`electron` 包没有安装脚本：`npm install` 只装包，二进制要到
+  第一次 `require('electron')` 才下载，而客户端直接读 `node_modules/electron/path.txt`——照技能说明装完
+  依赖一启动就报「仓未装依赖……`npm install`」，再跑一遍 `npm install` 什么也不会变。现在缺什么就点名补它的
+  命令：没装依赖报 `npm install`，包在而二进制没下载报 `npx install-electron`，没有构建产物报 `npm run build`。
+  用例兼容 Python 3.9（此前在 3.9 下整个用例文件导入失败）。传了非默认 `broker_file` 而端口已被占用时
+  （多半是多 agent 共用的 daemon），报错如实说明本客户端按独立的 broker 文件找 daemon、不复用也不拉起，
+  独立 data-dir 的 daemon 要先手动带端口启动，并指向文档；拒绝冷启动的端口行为不变。
+
+- **`wait_for` 的 `timeout_ms` 按清单以 120000 为上界。**服务端此前只校验非负，给 120001 会越过清单声明的
+  上界一直等下去；超出即 400。
+
+- **`login`：选择器语法错误回 400，不再被轮询吞成超时。**`username_selector`、`password_selector`、
+  `submit_selector`、`success_selector`、`error_selector` 在填凭据之前先做一次语法预检，非法即 400
+  `E_BAD_REQUEST` 并点名是哪个字段，页面不被碰、不记 `login.started`。不带凭据时，缺省与 `auto` 模式的报错
+  改为说明 `login` 现在只做密码登录、要由人登录请调用 `watch` 工具显示页面；显式 `mode: "password"` 的报错不变。
+
+- **`upload_file` 不再对不存在的文件报成功。**此前不校验路径，不存在的文件或目录也返回「uploaded」，页面拿到
+  一个 size=0 的空文件。现在路径不存在、不是普通文件或不可读都返回 400 并点名路径与原因，顶层与 iframe
+  两条路径共用同一检查。
+
+- **下载落盘保留中文等非 ASCII 文件名。**此前 ASCII 字母数字以外的字符整段折成下划线，「年度报告.pdf」落成
+  「<时间戳>-_.pdf」。现在只替换文件系统不允许的字符（斜杠、反斜杠、控制字符，兼顾 Windows 的 `<>:"|?*`），
+  时间戳前缀与目录不变。
+
+- **daemon 启动的两处如实。**broker 文件指向的 pid 还活着而 `/health` 不应答时，提示不再写「结束该进程」——
+  这个 pid 多半是被复用的无关进程；改为说明不要结束它，确认端口上没有 daemon 后把 broker 文件改名或删除再启动。
+  启动日志的「闲置 profile 的网页缓存 N 个」只算这次真的删掉了缓存的 profile（此前每个闲置 profile 无条件计数）。
+
+- **`package-lock.json` 与 `package.json` 同步。**锁文件根条目缺 `engines.dsh`、`peerDependencies`、
+  `peerDependenciesMeta`，全新克隆 `npm install` 之后工作区即变脏、之后的 `git pull` 被拒；补齐这 9 行，
+  依赖版本不变。
+
+验证：typecheck、457 条 vitest 用例、26 条 Python 客户端离线用例（Python 3.9 与 3.14 各一遍）、隔离 daemon 的
+端到端探针（隐藏会话，覆盖上述每一项；登录段与上传段按 `scripts/malo-smoke.mjs` 复刻）全绿。
+
 ## 0.4.0
 
 破坏性变更：删除「人在窗口里给智能体发信号」这一套信号能力。把页面显示给人看的能力（`watch`）
@@ -34,38 +74,8 @@
 登录墙与人机校验：运行时内不自动处理。要人操作的页面用 `watch` 显示给人自己操作，登录态靠档案
 沉淀或从已登录的 Chromium 导入。两份 README、`docs/` 与技能说明已按此口径改写。
 
-发布前的深度审查后修复
-
-- **Python 客户端在全新克隆里能走通主路径。**`electron` 包没有安装脚本：`npm install` 只装包，二进制要到
-  第一次 `require('electron')` 才下载，而客户端直接读 `node_modules/electron/path.txt`——照技能说明装完
-  依赖一启动就报「仓未装依赖……`npm install`」，再跑一遍 `npm install` 什么也不会变。现在缺什么就点名补它的
-  命令：没装依赖报 `npm install`，包在而二进制没下载报 `npx install-electron`，没有构建产物报 `npm run build`。
-  用例兼容 Python 3.9（此前在 3.9 下整个用例文件导入失败）。传了非默认 `broker_file` 而端口已被占用时
-  （多半是多 agent 共用的 daemon），报错如实说明本客户端按独立的 broker 文件找 daemon、不复用也不拉起，
-  独立 data-dir 的 daemon 要先手动带端口启动，并指向文档；拒绝冷启动的端口行为不变。
-- **`wait_for` 的 `timeout_ms` 按清单以 120000 为上界。**服务端此前只校验非负，给 120001 会越过清单声明的
-  上界一直等下去；超出即 400。
-- **`login`：选择器语法错误回 400，不再被轮询吞成超时。**`username_selector`、`password_selector`、
-  `submit_selector`、`success_selector`、`error_selector` 在填凭据之前先做一次语法预检，非法即 400
-  `E_BAD_REQUEST` 并点名是哪个字段，页面不被碰、不记 `login.started`。不带凭据时，缺省与 `auto` 模式的报错
-  改为说明 `login` 现在只做密码登录、要由人登录请调用 `watch` 工具显示页面；显式 `mode: "password"` 的报错不变。
-- **`upload_file` 不再对不存在的文件报成功。**此前不校验路径，不存在的文件或目录也返回「uploaded」，页面拿到
-  一个 size=0 的空文件。现在路径不存在、不是普通文件或不可读都返回 400 并点名路径与原因，顶层与 iframe
-  两条路径共用同一检查。
-- **下载落盘保留中文等非 ASCII 文件名。**此前 ASCII 字母数字以外的字符整段折成下划线，「年度报告.pdf」落成
-  「<时间戳>-_.pdf」。现在只替换文件系统不允许的字符（斜杠、反斜杠、控制字符，兼顾 Windows 的 `<>:"|?*`），
-  时间戳前缀与目录不变。
-- **daemon 启动的两处如实。**broker 文件指向的 pid 还活着而 `/health` 不应答时，提示不再写「结束该进程」——
-  这个 pid 多半是被复用的无关进程；改为说明不要结束它，确认端口上没有 daemon 后把 broker 文件改名或删除再启动。
-  启动日志的「闲置 profile 的网页缓存 N 个」只算这次真的删掉了缓存的 profile（此前每个闲置 profile 无条件计数）。
-- **`package-lock.json` 与 `package.json` 同步。**锁文件根条目缺 `engines.dsh`、`peerDependencies`、
-  `peerDependenciesMeta`，全新克隆 `npm install` 之后工作区即变脏、之后的 `git pull` 被拒；补齐这 9 行，
-  依赖版本不变。
-- **仓库根目录带市场清单 `marketplace.json`。**可把本仓库直接当 ZCode 插件市场添加；两份 README 的安装说明
-  相应更新（ZCode 走「添加插件市场 Lumos-789/malo-browser」，DSH 用 Release 附带的预构建安装包）。
-
-验证：typecheck、457 条 vitest 用例、26 条 Python 客户端离线用例（Python 3.9 与 3.14 各一遍）、隔离 daemon 的
-端到端探针（隐藏会话，覆盖上述每一项）全绿；人机信号删除部分的隔离 daemon 真浏览器 smoke 与工具条 smoke 全绿。
+验证：typecheck、439 条 vitest 用例、23 条 Python 客户端离线用例、隔离 daemon 真浏览器 smoke 与
+工具条 smoke 全绿。
 
 ## 0.3.1
 

@@ -31,7 +31,7 @@ Python 客户端 `clients/python/malo_client.py` 会在 daemon 不在时自动�
   "endpoint": "http://127.0.0.1:7410",
   "token": "<broker-token>",
   "pid": 1234,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "features": ["observe.screenshot_clip", "lease.holder", "lease.holder_exit"]
 }
 ```
@@ -88,7 +88,7 @@ daemon 的日志走 stderr；经 Python 客户端拉起时追加到 `<data-dir>/
 
 `/health`（broker 与每个 lease 都有）、`broker.json`、以及 `POST /v1/leases` 的响应都带：
 
-- `version`：包版本，例如 `0.4.0`
+- `version`：包版本，例如 `0.4.1`
 - `features`：能力清单，随工具 schema 自动推导（`observe.screenshot_clip`、`lease.holder`、
   `lease.holder_exit` = 持有者进程退出即回收租约）
 - `ttl_seconds`（仅租约响应）：本 daemon 的租约 TTL

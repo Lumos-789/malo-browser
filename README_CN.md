@@ -9,7 +9,7 @@
 把网页演示拆成 Stage（给观众看）和 Recorder（固定规格录制），不 fork 浏览器内核，
 演示流程用场景脚本编排，配 Director 控制台与本地控制 API。
 
-当前版本 0.4.0：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
+当前版本 0.4.1：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
 证据文件、最小 `.app`，以及[agent 运行时](#malo-browseragent-运行时)。
 
 ## 安装
@@ -555,7 +555,7 @@ tests/python/         # Python 客户端的离线用例
   `wait_for {"human":true}`、`login mode=watch` 与 409 错误码
   `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`。`watch` 本身保留为纯显示工具：显示 / 收起、
   `focus` + `--allow-focus`、人关窗后的换窗续活、`--visible-grace-seconds` 租约宽限均不变。
-  0.4.0 另有三处收紧：`login` 对语法非法的选择器直接 400（不碰页面），不带凭据时报错指向 `watch`；
+  0.4.1 收紧三处：`login` 对语法非法的选择器直接 400（不碰页面），不带凭据时报错指向 `watch`；
   `upload_file` 对不存在、是目录或不可读的路径返回 400，不再报假成功；`wait_for.timeout_ms`
   按清单以 120000 为上界。
 
