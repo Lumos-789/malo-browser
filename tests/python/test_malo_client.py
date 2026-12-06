@@ -250,15 +250,20 @@ class LeaseTests(ClientCase):
         finally:
             lease.release()
 
-    def test_the_latest_acquire_call_decides_whether_this_process_is_tracked(self):
-        untracked = self.acquire(track_holder=False)
-        tracked = self.acquire()
-        try:
-            self.assertEqual(untracked.lease_id, tracked.lease_id)
-            self.assertNotIn("holder_pid", self.daemon.lease_requests[0])
-            self.assertEqual(self.daemon.lease_requests[-1]["holder_pid"], os.getpid())
-        finally:
-            untracked.release()
+    def test_each_acquire_resends_the_tracking_choice_for_the_reused_lease(self):
+        # 同一进程重复申请拿到的是同一份租约；daemon 以最后一次请求里有没有 holder_pid 为准，
+        # 所以两个方向都得原样发出去：不跟踪 → 跟踪，跟踪 → 不跟踪
+        for choices in ((False, True), (True, False)):
+            self.daemon.leases.clear()
+            self.daemon.lease_requests.clear()
+            first = self.acquire(track_holder=choices[0])
+            second = self.acquire(track_holder=choices[1])
+            try:
+                self.assertEqual(first.lease_id, second.lease_id)
+                sent = ["holder_pid" in request for request in self.daemon.lease_requests]
+                self.assertEqual(sent, list(choices))
+            finally:
+                first.release()
 
     def test_open_session_still_sends_the_pid(self):
         lease, _session = malo.open_session("agent-under-test", "https://example.invalid/",

@@ -63,8 +63,10 @@ with acquire_lease("my-agent") as lease:            # heartbeat starts with the 
 
 Without the client: `POST /v1/leases` on the broker (`x-malo-broker-token`, body
 `{"agent_id","holder","holder_pid"}` — `holder_pid` is your own PID; the daemon then
-releases the lease and its windows seconds after your process exits), then
-`POST /v1/sessions` on the lease endpoint, then
+releases the lease and its windows seconds after your process exits. Leave it out only
+when the session must outlive the process — with the client that is
+`acquire_lease(..., track_holder=False)`; such a lease is reaped by the TTL or the visible
+grace instead, so close it yourself), then `POST /v1/sessions` on the lease endpoint, then
 `POST /v1/sessions/:id/tools/<tool>` with both `x-malo-lease-token` and
 `x-malo-session-token`. `GET /v1/tools` lists every tool with its JSON Schema.
 
