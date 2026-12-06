@@ -35,9 +35,18 @@ with acquire_lease("my-agent") as lease:
   already running daemon is reused as is.
 - **Import scope is explicit.** `import_profile_login` requires `domains`.
 - The library logs to stderr. `broker_file=` points the client at another data
-  directory's daemon.
+  directory's daemon. If that broker file carries no token while its port is already
+  taken — usually the shared daemon — the client refuses: it never adopts that daemon and
+  cannot start a separate one on another port itself, so start it by hand first (see
+  "每个消费方用独立 data-dir" in `docs/malo-browser.md`).
+- **Spawning names what is missing.** The `electron` npm package downloads its binary on
+  first `require`, not on `npm install`, and the client reads
+  `node_modules/electron/path.txt` directly. Each missing piece is reported with the
+  command that fixes it: no dependencies → `npm install`; binary not downloaded →
+  `npx install-electron`; no build output → `npm run build`.
 - Drop the file into any project to talk to a running daemon; auto-spawn derives
   the repo root from the file's own location (`MALO_REPO`), so a copy placed
   elsewhere cannot start one — start the daemon from the repo first.
 
-Tests: `npm run test:client` (offline, stdlib `unittest`).
+Tests: `npm run test:client` (offline, stdlib `unittest`; Python 3.9 or newer, verified
+with 3.9 and 3.14).

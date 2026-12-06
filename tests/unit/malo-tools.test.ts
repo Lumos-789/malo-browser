@@ -285,6 +285,26 @@ describe("malo-browser tool manifest", () => {
     expect(session.login).toHaveBeenCalledOnce();
   });
 
+  it("keeps login's timeout_ms bound equal to the manifest: the maximum passes, one above is rejected", async () => {
+    const bound = MALO_TOOLS.find((tool) => tool.name === "login")!.input_schema.properties.timeout_ms as {
+      minimum: number;
+      maximum: number;
+    };
+    const session = fakeSession();
+
+    await invokeMaloTool("login", { username: "demo", password: "secret", timeout_ms: bound.maximum }, session);
+    expect(session.login).toHaveBeenLastCalledWith(expect.objectContaining({ timeout_ms: bound.maximum }));
+    for (const timeout_ms of [bound.maximum + 1, bound.minimum - 1]) {
+      await expect(
+        invokeMaloTool("login", { username: "demo", password: "secret", timeout_ms }, session),
+      ).rejects.toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining(`timeout_ms 必须是 ${bound.minimum}-${bound.maximum} 的整数`),
+      });
+    }
+    expect(session.login).toHaveBeenCalledOnce();
+  });
+
   it("manifest has no human-handoff surface but keeps watch as a plain display tool", () => {
     expect(MALO_TOOL_NAMES.has("watch")).toBe(true);
     const watch = MALO_TOOLS.find((tool) => tool.name === "watch")!;

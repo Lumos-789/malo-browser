@@ -107,10 +107,17 @@ export async function sweepStartupData(
       continue;
     }
     if (options.profileCacheIdleHours > 0 && idleMs >= options.profileCacheIdleHours * HOUR_MS) {
+      let removed = 0;
       for (const cache of PROFILE_CACHE_DIRS) {
-        await rm(path.join(partitionDir, cache), { recursive: true, force: true });
+        try {
+          await rm(path.join(partitionDir, cache), { recursive: true });
+          removed += 1;
+        } catch (error) {
+          if (isMissing(error)) continue;
+          throw error;
+        }
       }
-      report.trimmed_profile_caches += 1;
+      if (removed > 0) report.trimmed_profile_caches += 1;
     }
   }
 

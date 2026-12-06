@@ -1,3 +1,4 @@
+import { access, constants, stat } from "node:fs/promises";
 import { DemoError } from "../../../shared/errors";
 import type { MaloFillAction } from "../../../shared/malo";
 import { NAMED_KEY_NAMES, isSupportedKey } from "../../keys";
@@ -207,6 +208,21 @@ export const focus: ActionHandler<"focus"> = async (_session, ctx, action) => {
 
 const UPLOAD_OBJECT_GROUP = "malo-upload";
 
+/** CDP 对不存在的路径不报错，页面只会拿到一个 size=0 的空文件，所以放之前逐个确认主机上真的读得到。 */
+async function requireReadableFiles(files: string[]): Promise<void> {
+  for (const file of files) {
+    const info = await stat(file).catch((error: NodeJS.ErrnoException) => {
+      throw new DemoError("E_BAD_REQUEST", `upload_file 的文件不可用：${file}（${error.message}）`);
+    });
+    if (!info.isFile()) {
+      throw new DemoError("E_BAD_REQUEST", `upload_file 的文件不可用：${file}（不是普通文件）`);
+    }
+    await access(file, constants.R_OK).catch((error: NodeJS.ErrnoException) => {
+      throw new DemoError("E_BAD_REQUEST", `upload_file 的文件不可用：${file}（${error.message}）`);
+    });
+  }
+}
+
 /**
  * 往 input[type=file] 上放文件。顶层页面走 CDP 的 DOM 节点；iframe 里只有同源的够得着——
  * 跨域 iframe 的文档主页面碰不到，Chromium 也不把它放进同一个调试会话。
@@ -221,6 +237,7 @@ export const uploadFile: ActionHandler<"upload_file"> = async (session, ctx, act
   if (action.files.some((item) => typeof item !== "string" || item.trim() === "")) {
     throw new DemoError("E_UNSUPPORTED", "upload_file.files 必须是非空字符串数组");
   }
+  await requireReadableFiles(action.files);
   const frame = ctx.frame;
   if (frame === null) {
     await session.driver.uploadFiles(action.selector, action.files);

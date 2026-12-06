@@ -166,7 +166,8 @@ export async function launchMaloDaemon(options: MaloDaemonOptions): Promise<Malo
     if (pidAlive(previous.pid)) {
       throw new Error(
         `broker 文件指向仍在运行的进程 pid ${previous.pid}，但 ${previous.endpoint}/health 无响应。` +
-          `请确认或结束该进程后再启动；broker 文件：${brokerFile}`,
+          `该 pid 多半是被复用的无关进程，不要结束它；确认端口上确实没有 malo daemon 之后，` +
+          `把这个 broker 文件改名或删除再启动：${brokerFile}`,
       );
     }
     console.error(`[malo] 覆盖陈旧 broker 文件：${brokerFile}`);

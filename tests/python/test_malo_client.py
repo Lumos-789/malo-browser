@@ -1,5 +1,7 @@
 """malo_client 的离线用例：假 broker/lease 服务 + 标准库 unittest。运行：npm run test:client"""
 
+from __future__ import annotations
+
 import importlib.util
 import json
 import os
@@ -377,11 +379,12 @@ class DaemonStartupTests(ClientCase):
             captured["cmd"] = cmd
             captured["kwargs"] = dict(kwargs)
 
-        # electron 包的真实布局：path.txt 记着可执行文件相对 dist 的路径
+        # electron 包的真实布局：package.json 在，path.txt 记着可执行文件相对 dist 的路径
         (tmp / "package.json").write_text("{}")
         fake_bin = tmp / "node_modules" / "electron" / "dist" / "Electron.app" / "Contents" / "MacOS" / "Electron"
         fake_bin.parent.mkdir(parents=True)
         fake_bin.write_text("")
+        (tmp / "node_modules" / "electron" / "package.json").write_text("{}")
         (tmp / "node_modules" / "electron" / "path.txt").write_text("Electron.app/Contents/MacOS/Electron\n")
         fake_out = tmp / "out" / "main" / "index.js"
         fake_out.parent.mkdir(parents=True)
@@ -420,16 +423,77 @@ class DaemonStartupTests(ClientCase):
         self.stderr.seek(0)
         self.assertNotIn("后台拉起", self.stderr.read())
 
-    def test_spawning_fails_loudly_when_the_electron_package_is_not_usable(self):
-        tmp = Path(self.tmp.name)
-        (tmp / "package.json").write_text("{}")
-        with mock.patch.object(malo, "MALO_REPO", tmp):
-            with self.assertRaisesRegex(malo.MaloError, "未装依赖.*path.txt.*npm install"):
-                REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log")
-            (tmp / "node_modules" / "electron").mkdir(parents=True)
-            (tmp / "node_modules" / "electron" / "path.txt").write_text("Electron.app/Contents/MacOS/Electron")
-            with self.assertRaisesRegex(malo.MaloError, "Electron 可执行文件缺失"):
-                REAL_SPAWN(tmp / "broker.json", tmp / "daemon.log")
+    def fake_repo(self) -> Path:
+        """源码仓的起点：只有 package.json，依赖、Electron 二进制、构建产物由用例逐样补上。"""
+        repo = Path(self.tmp.name) / "repo"
+        repo.mkdir()
+        (repo / "package.json").write_text("{}")
+        return repo
+
+    def spawn_failure(self, repo: Path) -> malo.MaloError:
+        with mock.patch.object(malo, "MALO_REPO", repo):
+            with self.assertRaises(malo.MaloError) as caught:
+                REAL_SPAWN(repo / "broker.json", repo / "daemon.log")
+        return caught.exception
+
+    def install_electron_package(self, repo: Path) -> Path:
+        """npm install 之后的 node_modules/electron：包在，二进制还没下载。"""
+        electron = repo / "node_modules" / "electron"
+        electron.mkdir(parents=True)
+        (electron / "package.json").write_text("{}")
+        return electron
+
+    def download_electron_binary(self, electron: Path) -> Path:
+        """npx install-electron 之后：path.txt 记下可执行文件相对 dist 的路径，dist 里有了它。"""
+        fake_bin = electron / "dist" / "Electron.app" / "Contents" / "MacOS" / "Electron"
+        fake_bin.parent.mkdir(parents=True)
+        fake_bin.write_text("")
+        (electron / "path.txt").write_text("Electron.app/Contents/MacOS/Electron\n")
+        return fake_bin
+
+    def test_spawning_fails_loudly_when_dependencies_are_not_installed(self):
+        repo = self.fake_repo()
+        error = self.spawn_failure(repo)
+        self.assertRegex(str(error), "未装依赖.*npm install")
+        self.assertIn(f"cd {repo} && npm install", str(error))
+
+    def test_a_fresh_install_has_no_electron_binary_and_npm_install_is_not_the_fix(self):
+        # electron 包没有安装脚本：npm install 之后二进制还没下载，再跑 npm install 也不会有
+        repo = self.fake_repo()
+        electron = self.install_electron_package(repo)
+        error = self.spawn_failure(repo)
+        self.assertRegex(str(error), "Electron 二进制还没下载.*npx install-electron")
+        self.assertIn(f"cd {repo} && npx install-electron", str(error))
+        self.assertNotRegex(str(error), r"&&\s*npm install\b")
+        # 下载之后的下一条报错：还没构建
+        self.download_electron_binary(electron)
+        error = self.spawn_failure(repo)
+        self.assertRegex(str(error), "未构建.*out/main 缺失")
+        self.assertIn(f"cd {repo} && npm run build", str(error))
+
+    def test_spawning_fails_loudly_when_the_electron_executable_is_missing(self):
+        repo = self.fake_repo()
+        electron = self.install_electron_package(repo)
+        (electron / "path.txt").write_text("Electron.app/Contents/MacOS/Electron")
+        # 构建产物也还没有：可执行文件的检查在前，先报它
+        self.assertRegex(str(self.spawn_failure(repo)), "Electron 可执行文件缺失")
+
+    def test_an_occupied_port_with_a_custom_broker_file_points_at_a_separate_daemon(self):
+        # 独立 data-dir 的客户端：broker 文件是全新的，端口上却有别的进程（多半是共用 daemon）
+        custom = Path(self.tmp.name) / "separate" / "broker.json"
+        with mock.patch.object(malo, "_port_open", return_value=True):
+            with self.assertRaisesRegex(
+                    malo.MaloError,
+                    "没有 broker token.*另一个 data-dir 的 daemon.*不会被复用.*docs/malo-browser.md.*每个消费方用独立 data-dir") as caught:
+                malo.ensure_daemon(broker_file=custom)
+        self.assertNotRegex(str(caught.exception), "不是 malo daemon，或文件损坏")
+        self.assertIn(str(custom), str(caught.exception))
+        # 默认 broker 文件：文案不变
+        default = Path(self.tmp.name) / "default" / "broker.json"
+        with mock.patch.object(malo, "BROKER_JSON", default), \
+                mock.patch.object(malo, "_port_open", return_value=True):
+            with self.assertRaisesRegex(malo.MaloError, "没有 broker token（不是 malo daemon，或文件损坏），不拉起也不复用"):
+                malo.ensure_daemon()
 
 
 class ImportGuardTests(unittest.TestCase):

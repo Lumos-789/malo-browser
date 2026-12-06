@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => {
   type PopupDetails = { url: string; disposition: string };
   function fakeWebContents() {
     const handlers = new Map<string, () => void>();
+    const sessionHandlers = new Map<string, (...args: never[]) => void>();
     const openHandler = { current: null as null | ((details: PopupDetails) => { action: string }) };
     return {
       destroyed: false,
@@ -21,7 +22,13 @@ const fake = vi.hoisted(() => {
         setPermissionRequestHandler(handler: (contents: unknown, permission: string, callback: (granted: boolean) => void) => void) {
           this.permissionHandler = handler;
         },
-        on() {},
+        on(event: string, handler: (...args: never[]) => void) {
+          sessionHandlers.set(event, handler);
+        },
+        /** 触发 Electron session 上的监听器（如 will-download） */
+        fire(event: string, ...args: unknown[]) {
+          sessionHandlers.get(event)?.(...(args as never[]));
+        },
         async clearStorageData() {},
         async clearCache() {},
         webRequest: { onErrorOccurred() {}, onCompleted() {} },
@@ -414,5 +421,39 @@ describe("BrowserSession 页面权限", () => {
 
   it("拒绝创建带不可放开权限的会话", async () => {
     await expect(BrowserSession.create({ leaseId: "l", rootDir: os.tmpdir(), permissions: ["fileSystem"] as never[] })).rejects.toThrow(/不可放开的页面权限/);
+  });
+});
+
+describe("BrowserSession 下载落盘", () => {
+  /** 页面发起一次下载：返回 daemon 给它定的保存路径 */
+  function startDownload(session: BrowserSession, filename: string): string {
+    const item = { getFilename: () => filename, setSavePath: vi.fn(), once: vi.fn() };
+    stageOf(session).view.webContents.session.fire("will-download", { preventDefault: vi.fn() }, item, { id: 7 });
+    return item.setSavePath.mock.calls[0]?.[0] as string;
+  }
+
+  const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  it("中文等非 ASCII 文件名原样保留，只加时间戳前缀", async () => {
+    const session = await newSession();
+    for (const name of ["年度报告.pdf", "报告 (最终版).pdf", "季度 总结.xlsx", "合同·2026.pdf", "report (final) v2.pdf"]) {
+      const target = startDownload(session, name);
+      expect(path.dirname(target)).toBe(session.downloadsDir);
+      expect(path.basename(target)).toMatch(new RegExp(`^\\d+-${escapeRegExp(name)}$`));
+      expect(session.eventsAfter(0).events.at(-1)).toMatchObject({ type: "download.started", detail: { target } });
+    }
+    await session.close();
+  });
+
+  it("文件系统不允许的字符换成下划线：反斜杠、控制字符与 Windows 的保留字符", async () => {
+    const session = await newSession();
+    const landed = (filename: string) => path.basename(startDownload(session, filename)).replace(/^\d+-/, "");
+    expect(landed("a\\b:c?")).toBe("a_b_c_");
+    expect(landed("报告\u0000\u001f.txt")).toBe("报告_.txt");
+    expect(landed('a<b>c|d*e"f.txt')).toBe("a_b_c_d_e_f.txt");
+    expect(landed("dir/年度报告.pdf")).toBe("年度报告.pdf");
+    expect(landed("   ")).toBe("download");
+    expect(landed("..")).toBe("download");
+    await session.close();
   });
 });

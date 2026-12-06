@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { frameContext, listFrames, resolveContext } from "../../src/main/malo/frames";
 import { executeAction } from "../../src/main/malo/actions/run-action";
 import { snapshotPage } from "../../src/main/malo/snapshot";
@@ -346,6 +349,21 @@ describe("snapshot with iframes", () => {
 });
 
 describe("file upload inside an iframe", () => {
+  const tmpDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(tmpDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  // 上传前会确认主机上真有这个文件，所以用例用真实的临时文件
+  async function uploadableFile(): Promise<string> {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "malo-frames-upload-"));
+    tmpDirs.push(dir);
+    const file = path.join(dir, "a.txt");
+    await writeFile(file, "x");
+    return file;
+  }
+
   function uploadSession(inner: FakeFrame, objectId?: string, exceptionDetails?: unknown) {
     const s = session([element(100, 50, 300, 200, U1)], [inner]);
     const send = vi.fn(async (method: string, _params?: unknown) => {
@@ -360,10 +378,11 @@ describe("file upload inside an iframe", () => {
 
   it("reaches the input through the same-origin frame document and releases the object handle", async () => {
     const { session: s, send } = uploadSession(frame({ url: U1 }), "object-1");
+    const file = await uploadableFile();
 
     const detail = await executeAction(
       s,
-      { type: "upload_file", selector: "#f", files: ["/tmp/a.txt"], frame: 0 },
+      { type: "upload_file", selector: "#f", files: [file], frame: 0 },
       10_000,
     );
 
@@ -372,7 +391,7 @@ describe("file upload inside an iframe", () => {
     expect(expression).toBe('document.querySelectorAll("iframe")[0].contentDocument.querySelector("#f")');
     expect(send).toHaveBeenCalledWith("DOM.setFileInputFiles", {
       objectId: "object-1",
-      files: ["/tmp/a.txt"],
+      files: [file],
     });
     expect(send).toHaveBeenCalledWith("Runtime.releaseObjectGroup", { objectGroup: "malo-upload" });
   });
@@ -380,9 +399,10 @@ describe("file upload inside an iframe", () => {
   it("refuses a cross-origin frame with a reason instead of silently doing nothing", async () => {
     // 跨域时表达式抛 TypeError，返回里带着异常和一个指向错误对象的句柄
     const { session: s, send } = uploadSession(frame({ url: U1 }), "error-object", { text: "TypeError" });
+    const file = await uploadableFile();
 
     await expect(
-      executeAction(s, { type: "upload_file", selector: "#f", files: ["/tmp/a.txt"], frame: 0 }, 10_000),
+      executeAction(s, { type: "upload_file", selector: "#f", files: [file], frame: 0 }, 10_000),
     ).rejects.toMatchObject({ code: "E_UNSUPPORTED", message: expect.stringContaining("跨域") });
     expect(send.mock.calls.map(([method]) => method)).not.toContain("DOM.setFileInputFiles");
   });

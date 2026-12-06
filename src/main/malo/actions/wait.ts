@@ -20,8 +20,11 @@ async function waitUntil(
 }
 
 export const waitFor: ActionHandler<"wait_for"> = async (_session, ctx, action, timeoutMs) => {
-  if (action.timeout_ms !== undefined && (!Number.isFinite(action.timeout_ms) || action.timeout_ms < 0)) {
-    throw new DemoError("E_UNSUPPORTED", "wait_for.timeout_ms 必须是非负数字");
+  if (
+    action.timeout_ms !== undefined &&
+    (!Number.isFinite(action.timeout_ms) || action.timeout_ms < 0 || action.timeout_ms > 120_000)
+  ) {
+    throw new DemoError("E_UNSUPPORTED", "wait_for.timeout_ms 必须是 0-120000 的毫秒数");
   }
   const limit = action.timeout_ms ?? timeoutMs;
   const where = ctx.frame ? `（第 ${ctx.frame.index} 个 iframe）` : "";

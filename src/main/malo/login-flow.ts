@@ -48,12 +48,18 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
     }
   }
   if (!hasCredentials) {
-    throw new DemoError("E_BAD_REQUEST", "password 模式需要 username 和 password");
+    throw new DemoError(
+      "E_BAD_REQUEST",
+      requested === "password"
+        ? "password 模式需要 username 和 password"
+        : "login 现在只做密码登录，需要 username 和 password；要由人登录请调用 watch 工具显示页面，登录态落在 profile",
+    );
   }
   const rawTimeout = Number(input.timeout_ms ?? 30_000);
   if (!Number.isFinite(rawTimeout) || rawTimeout < 1_000 || rawTimeout > 600_000) {
     throw new DemoError("E_BAD_REQUEST", "login.timeout_ms 必须是 1000-600000 的毫秒数");
   }
+  await assertSelectorsParse(session, input);
   const timeoutMs = Math.floor(Math.max(1_000, Math.min(600_000, rawTimeout)));
   const initialUrl = session.stage.view.webContents.getURL();
   session.record("login.started", {
@@ -115,6 +121,38 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
     attempts,
     observation,
   };
+}
+
+const LOGIN_SELECTOR_FIELDS = [
+  "username_selector",
+  "password_selector",
+  "submit_selector",
+  "success_selector",
+  "error_selector",
+] as const;
+
+// 非法选择器会让之后每次页面求值都抛 SyntaxError，被轮询里的 catch 吞掉后只剩一个超时，所以动凭据之前先验一次语法
+async function assertSelectorsParse(session: SessionInternals, input: MaloLoginInput): Promise<void> {
+  const selectors: Record<string, string> = {};
+  for (const field of LOGIN_SELECTOR_FIELDS) {
+    if (input[field]) selectors[field] = input[field];
+  }
+  if (Object.keys(selectors).length === 0) return;
+  const invalid = await session.driver.evaluate<Array<{ field: string; reason: string }>>(`(() => {
+    const selectors = ${JSON.stringify(selectors)};
+    const invalid = [];
+    for (const [field, selector] of Object.entries(selectors)) {
+      try { document.querySelector(selector); }
+      catch (error) { invalid.push({ field, reason: error.message }); }
+    }
+    return invalid;
+  })()`);
+  if (invalid.length > 0) {
+    throw new DemoError(
+      "E_BAD_REQUEST",
+      `login 选择器语法错误：${invalid.map((item) => `${item.field}（${item.reason}）`).join("；")}`,
+    );
+  }
 }
 
 export async function findLoginFields(

@@ -221,12 +221,17 @@ def _electron_binary(repo: Path) -> Path:
     直接启动它，不走 node_modules/.bin/electron——那是个 node 包装脚本，daemon 活多久它就挂多久。
     """
     package = repo / "node_modules" / "electron"
+    if not (package / "package.json").is_file():
+        raise MaloError(
+            f"无法拉起 malo daemon——malo 仓未装依赖（没有 {package / 'package.json'}）: cd {repo} && npm install")
     path_file = package / "path.txt"
     try:
         relative = path_file.read_text(encoding="utf-8").strip()
     except OSError as error:
+        # electron 包没有安装脚本：二进制到首次 require('electron') 才下载，npm install 之后 path.txt 仍是缺的
         raise MaloError(
-            f"无法拉起 malo daemon——malo 仓未装依赖（读不到 {path_file}）: cd {repo} && npm install（{error}）") from error
+            f"无法拉起 malo daemon——malo 仓的 Electron 二进制还没下载（读不到 {path_file}）："
+            f"npm install 不会下载它，要补：cd {repo} && npx install-electron（{error}）") from error
     override = os.environ.get("ELECTRON_OVERRIDE_DIST_PATH")
     dist = Path(override) if override else package / "dist"
     return dist / (relative or "electron")
@@ -394,9 +399,16 @@ def ensure_daemon(wait_s: float = 60.0, log_path: Path | None = None,
             if kept is not None:
                 return kept
         if not info.get("token") and _port_open(endpoint):
+            who = (
+                f"本客户端按独立的 broker 文件找 daemon：端口上多半是另一个 data-dir 的 daemon"
+                f"（例如多 agent 共用的那个），不会被复用；独立 data-dir 的 daemon 要先手动带端口启动"
+                f"（见源码仓 docs/malo-browser.md「每个消费方用独立 data-dir」）"
+                if broker_path != BROKER_JSON
+                else "不是 malo daemon，或文件损坏"
+            )
             raise MaloError(
                 f"{endpoint} 有进程在监听，但 {broker_path} 里没有 broker token"
-                f"（不是 malo daemon，或文件损坏），不拉起也不复用。"
+                f"（{who}），不拉起也不复用。"
                 f"确认端口上是谁：lsof -nP -iTCP:{_broker_port(endpoint)} -sTCP:LISTEN")
         _require_runtime_here()
         _log(f"daemon 不在（{endpoint}），后台拉起（{MALO_REPO}）")

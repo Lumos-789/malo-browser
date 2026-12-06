@@ -1,3 +1,4 @@
+import vm from "node:vm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runLogin } from "../../src/main/malo/login-flow";
 import type { SessionInternals } from "../../src/main/malo/session-internals";
@@ -40,6 +41,8 @@ type PageState = {
   success?: boolean;
   errorSelector?: boolean;
   errorText?: string;
+  /** 测试点名「浏览器解析不了」的选择器 */
+  badSelectors?: string[];
 };
 
 // findLoginFields 把调用方给的选择器内联进页面脚本（const username = "#x" || pick([...])）
@@ -58,6 +61,21 @@ function fakeSession(state: PageState) {
         password: override(script, "password") || auto.password,
         submit: override(script, "submit") || auto.submit,
       };
+    }
+    // 选择器语法预检的页面脚本原样执行：假 document 只会解析选择器，点名的非法选择器让它像浏览器一样抛
+    if (script.includes("const selectors = ")) {
+      return vm.runInNewContext(script, {
+        document: {
+          querySelector(selector: string) {
+            if ((state.badSelectors ?? []).includes(selector)) {
+              throw new Error(
+                `Failed to execute 'querySelector' on 'Document': '${selector}' is not a valid selector.`,
+              );
+            }
+            return {};
+          },
+        },
+      });
     }
     return {
       url: page.url,
@@ -165,8 +183,18 @@ describe("login：只剩密码模式", () => {
     expect(actions).toEqual([]);
   });
 
-  it("不带完整凭据直接 400，不退回任何别的登录方式", async () => {
+  it("不带完整凭据直接 400，不退回任何别的登录方式；缺省与 auto 指向 watch 工具", async () => {
     for (const input of [{}, { mode: "auto" }, { username: "demo" }, { password: "s3cret" }]) {
+      const { session, evaluate } = fakeSession({});
+
+      await expect(runLogin(session, input)).rejects.toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining("要由人登录请调用 watch 工具显示页面"),
+      });
+      expect(evaluate).not.toHaveBeenCalled();
+    }
+    // 显式要 password 模式：原本的说明
+    for (const input of [{ mode: "password" }, { mode: "password", username: "demo" }]) {
       const { session, evaluate } = fakeSession({});
 
       await expect(runLogin(session, input)).rejects.toMatchObject({
@@ -176,6 +204,96 @@ describe("login：只剩密码模式", () => {
       expect(evaluate).not.toHaveBeenCalled();
     }
     expect(actions).toEqual([]);
+  });
+
+  it("调用方给的选择器语法非法：400 点名字段，不填凭据、不点提交、不记 login.started", async () => {
+    const fields = [
+      "username_selector",
+      "password_selector",
+      "submit_selector",
+      "success_selector",
+      "error_selector",
+    ] as const;
+    for (const field of fields) {
+      const { session, evaluate, record } = fakeSession({ badSelectors: ["[[["] });
+
+      await expect(
+        runLogin(session, { username: "demo", password: "s3cret", [field]: "[[[" }),
+      ).rejects.toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining(`login 选择器语法错误：${field}`),
+      });
+      expect(actions).toEqual([]);
+      expect(record).not.toHaveBeenCalled();
+      // 页面只被问了一次选择器语法，脚本里只有选择器，凭据没进页面
+      expect(evaluate).toHaveBeenCalledOnce();
+      expect(JSON.stringify(evaluate.mock.calls)).not.toContain("s3cret");
+    }
+
+    // 几个都非法：一次点名
+    const { session } = fakeSession({ badSelectors: ["[[[", " ]]"] });
+    await expect(
+      runLogin(session, { username: "demo", password: "s3cret", success_selector: "[[[", error_selector: " ]]" }),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringMatching(/login 选择器语法错误：success_selector.*error_selector/),
+    });
+  });
+
+  it("选择器合法：语法预检通过后照常登录", async () => {
+    const { session, evaluate } = fakeSession({ hasPassword: true, success: true });
+
+    await expect(
+      runLogin(session, { username: "demo", password: "s3cret", success_selector: "[data-dashboard]" }),
+    ).resolves.toMatchObject({ ok: true, reason: "success" });
+    expect(evaluate.mock.calls[0]?.[0]).toContain('"success_selector":"[data-dashboard]"');
+    expect(actions.map((action) => action.type)).toEqual(["fill", "fill", "click"]);
+  });
+
+  it("timeout_ms 的上下界在页面之外就拦下：600000 收，600001 拒", async () => {
+    const accepted = fakeSession({ success: true });
+    await expect(
+      runLogin(accepted.session, { username: "demo", password: "s3cret", timeout_ms: 600_000, success_selector: "#ok" }),
+    ).resolves.toMatchObject({ ok: true });
+    expect(accepted.record.mock.calls.map(([type]) => type)).toContain("login.started");
+
+    // 假时钟：万一这个值漏过了范围检查，登录会真的等满 600 秒，那时结果就不是拒绝而是 ok:false
+    vi.useFakeTimers();
+    try {
+      const rejected = fakeSession({});
+      let outcome: unknown = "still waiting";
+      void runLogin(rejected.session, { username: "demo", password: "s3cret", timeout_ms: 600_001 }).then(
+        () => {
+          outcome = "resolved";
+        },
+        (error: unknown) => {
+          outcome = error;
+        },
+      );
+
+      await vi.advanceTimersByTimeAsync(600_001);
+      expect(outcome).toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining("1000-600000"),
+      });
+      expect(rejected.evaluate).not.toHaveBeenCalled();
+      expect(rejected.record).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("密码框还在、只有 URL 变了：不算登录成功", async () => {
+    vi.useFakeTimers();
+    try {
+      const { session } = fakeSession({ url: "http://127.0.0.1/after-click", hasPassword: true });
+      const pending = runLogin(session, { username: "demo", password: "s3cret", timeout_ms: 1_000 });
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(pending).resolves.toMatchObject({ ok: false, reason: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("错误凭据：读到页面报错文案就判 login_error，不空转重试", async () => {

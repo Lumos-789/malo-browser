@@ -57,7 +57,7 @@ function sessionToken(): string {
 
 function safeDownloadName(raw: string): string {
   const base = path.basename(raw || "download");
-  const cleaned = base.replace(/[^\w.\-() ]+/g, "_").trim();
+  const cleaned = base.replace(/[\/\\<>:"|?*\u0000-\u001f\u007f]+/g, "_").trim();
   return cleaned === "" || cleaned === "." || cleaned === ".." ? "download" : cleaned;
 }
 

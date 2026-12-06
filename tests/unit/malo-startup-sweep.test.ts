@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -157,6 +157,45 @@ describe("startup sweep of profile partitions", () => {
 
     expect(report).toEqual(emptyReport);
     expect(await entries(idle)).toContain("Cache");
+  });
+
+  it("counts a profile only when a cache directory was really removed", async () => {
+    const dir = await dataDir();
+    const partitions = path.join(dir, "chromium", "Partitions");
+    // 闲置 profile 各自带什么：两个缓存目录都没有 / 只有 Cache / 两个都有
+    const layouts: Record<string, string[]> = {
+      bare: ["Cookies"],
+      cacheOnly: ["Cache/data_0", "Cookies"],
+      both: ["Cache/data_0", "Code Cache/js/index", "Cookies"],
+    };
+    for (const [name, files] of Object.entries(layouts)) {
+      for (const file of files) await touch(dir, path.join(partitions, `malo-profile-${name}`, file), 4 * DAY);
+    }
+    const profiles = Object.keys(layouts).map((name) => profile(name, 4 * DAY));
+
+    const report = await sweepStartupData(dir, options({ profiles }), NOW);
+
+    expect(report).toEqual({ ...emptyReport, trimmed_profile_caches: 2 });
+    await expect(entries(path.join(partitions, "malo-profile-bare"))).resolves.toEqual(["Cookies"]);
+    await expect(entries(path.join(partitions, "malo-profile-cacheOnly"))).resolves.toEqual(["Cookies"]);
+    await expect(entries(path.join(partitions, "malo-profile-both"))).resolves.toEqual(["Cookies"]);
+
+    // 同一数据目录再启动一次：缓存上一次已经删净，这次真实删除数是 0
+    expect(await sweepStartupData(dir, options({ profiles }), NOW)).toEqual(emptyReport);
+  });
+
+  it("only a missing cache directory is skipped: any other removal failure still fails the sweep", async () => {
+    const dir = await dataDir();
+    const idle = await seed(dir, "idle", 4 * DAY);
+    await chmod(idle, 0o500);
+    try {
+      await expect(
+        sweepStartupData(dir, options({ profiles: [profile("idle", 4 * DAY)] }), NOW),
+      ).rejects.toMatchObject({ code: expect.stringMatching(/^E(ACCES|PERM)$/) });
+      await expect(entries(path.join(idle, "Cache"))).resolves.toContain("data_0");
+    } finally {
+      await chmod(idle, 0o700);
+    }
   });
 
   it("deletes a profile outright only when a TTL is configured and it has expired", async () => {

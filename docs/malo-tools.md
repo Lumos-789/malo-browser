@@ -107,9 +107,11 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
 - `scroll`：鼠标滚轮。落点默认是视口中心（打在角落会滚到固定侧栏上），可用 `x` / `y` 指定；给了 `frame` 就落在该 iframe 的中心。
   返回时滚动位置已稳定，紧接着读到的就是滚完的位置。
 - `upload_file`：把本机文件放到 `input[type=file]` 上（输入框可以不可见，页面需要时先点上传按钮）。
-  同源 iframe 里可以传，跨域 iframe 明确拒绝（主页面碰不到它的文档）。
+  同源 iframe 里可以传，跨域 iframe 明确拒绝（主页面碰不到它的文档）。`files` 的每个路径都必须是主机上
+  可读的普通文件：不存在、是目录或不可读时返回 400 `E_BAD_REQUEST` 并点名路径与原因，不会放一个空文件上去。
 - `history`：`back` / `forward` / `reload`。
-- `wait_for`：等 `selector`（`state` 为 attached / visible / hidden）或 `text`。
+- `wait_for`：等 `selector`（`state` 为 attached / visible / hidden）或 `text`；`timeout_ms` 为 0–120000 毫秒
+  （默认 10000），超出即 400。
 - `sleep`：固定等待，0–120 秒。
 
 ### 弹窗
@@ -154,10 +156,14 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/login \
   -H "content-type: application/json" -d '{"mode":"password","username":"demo","password":"secret"}'
 ```
 
-- 只有密码模式：`mode` 省略、`auto` 与 `password` 同义。必须同时给 `username` 和 `password`，否则 400。
+- 只有密码模式：`mode` 省略、`auto` 与 `password` 同义。必须同时给 `username` 和 `password`，否则 400；
+  缺省与 `auto` 的报错同时说明要由人登录请调用 `watch` 工具显示页面。
 - 自动识别用户名、密码和提交按钮，可用 `username_selector`、`password_selector`、`submit_selector` 覆盖。
+- 五个 `*_selector`（上述三个加 `success_selector`、`error_selector`）在填凭据之前先做一次语法预检：
+  任何一个非法即 400 `E_BAD_REQUEST` 并点名是哪个字段，页面不被碰、不记 `login.started`。
 - 页面自己判定成功时 `reason=success`：给了 `success_selector` 就只看它，给了 `success_url_contains`
-  就只看 URL，两者都没给才退回「密码框消失 / URL 变化 / 页面出现退出登录等文本」的启发式。
+  就只看 URL，两者都没给才退回启发式——密码框消失，且 URL 变了或页面出现退出登录等文本（密码框还在、
+  只改了地址不算成功）。
 - 失败判定看 `error_selector` 或页面上的常见错误文案，返回 `reason=login_error` 而不是空转重试。
 - 凭据只存在于本次调用内存：不落盘、不进事件、不回显；密码框在快照里 `value` 为空串并标记 `sensitive: true`。
 - 登录态只有指定 `profile` 时才保留。

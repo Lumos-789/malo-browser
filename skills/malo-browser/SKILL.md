@@ -79,6 +79,10 @@ How to drive a page well:
   (Alt=1, Ctrl=2, Meta=4, Shift=8).
 - `scroll` lands at the viewport center (pass `x`/`y` to aim at an inner scroll container)
   and returns once the position has settled.
+- `upload_file` takes host paths that must exist and be readable regular files; anything
+  else is a 400 naming the path, never an empty upload.
+- `login` needs `username` and `password`; its `*_selector` arguments are checked for
+  valid CSS syntax before anything is typed (a malformed one is a 400 naming the field).
 - `assert` returns HTTP 200 with the verdict on `result.ok`; read `result.checks` for
   expected/actual. `run_steps` batches tools and writes a report.
 - `window.open` never opens a new window: the blocked target comes back as
@@ -167,6 +171,11 @@ A misspelled flag fails fast; `--help` prints the full reference.
 - `EADDRINUSE` → `--control-port` (control API), `--daemon-port` (broker), `--port-min` /
   `--port-max` (lease pool).
 - daemon exits at once with `已有 daemon 在使用数据目录` → reuse it, or pass another `--data-dir`.
+- daemon exits with `broker 文件指向仍在运行的进程 pid … 无响应` → that pid is usually an
+  unrelated process that reused it; do not kill it. Make sure nothing listens on that port,
+  rename or delete the data directory's `broker.json`, then start again.
+- Python client says `Electron 二进制还没下载` → the `electron` package downloads its binary
+  on first run, not on `npm install`; run `npx install-electron` once in the repo.
 - Client says the running daemon is older than the repo but still has leases → wait for the
   other agents, or stop the daemon yourself (the error names them and the pid).
 - `E_RESOURCE_LIMIT` (429) → the session cap named in the message is full; close sessions or

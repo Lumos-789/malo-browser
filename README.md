@@ -543,13 +543,19 @@ tests/python/         # offline tests for the Python client
   reaped; 404 right after its page was closed through the CDP debug port -> the session
   ended with its page. Either way, create a new one.
 - Daemon refuses to start -> another daemon owns that data directory; stop it or pass a
-  different `--data-dir`.
+  different `--data-dir`. If the broker file names a pid that is alive but does not answer
+  `/health`, that pid is usually an unrelated process that reused it: do not kill it. Make
+  sure nothing listens on the port, then rename or delete the data directory's `broker.json`
+  and start again.
 - `watch` returns 400 naming `--allow-focus` -> `focus: true` needs a daemon started with
   that flag; otherwise the window is shown without taking focus. `login` refuses
   `focus` / `keep_visible` outright (its watch mode was removed in 0.4.0).
 - The client refuses to start because the running daemon is older than the repo while
   other agents still hold leases -> wait for them or stop it yourself; the error names
   the agents and the pid.
+- Python client says the repo's Electron binary is not downloaded (`Electron 二进制还没下载`) ->
+  the `electron` package fetches its binary on first run, not on `npm install`, and the
+  client reads it directly; run `npx install-electron` once in the repo.
 
 ## Side effects
 
@@ -575,8 +581,10 @@ tests/python/         # offline tests for the Python client
 - Login state persists only for named `profile` sessions, until `DELETE /v1/profiles/:name`.
 - Page permissions and `window.open` are denied unless a session opts in through
   `permissions` and `popup`. Downloads are allowed, but only into the
-  session's own `downloads/` directory (sanitized filename); the demo stage additionally
-  refuses downloads unless the scene policy allows them.
+  session's own `downloads/` directory (timestamp prefix; the suggested name is kept,
+  Chinese and other non-ASCII characters included, and only characters the file system
+  rejects are replaced); the demo stage additionally refuses downloads unless the scene
+  policy allows them.
 
 ## Limitations
 
@@ -611,7 +619,11 @@ tests/python/         # offline tests for the Python client
   human-state prefix, `wait_for {"human":true}`, `login mode=watch` and the 409 codes
   `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`. `watch` itself stays a plain display tool:
   show / hide, `focus` + `--allow-focus`, re-host after a manual close, and the
-  `--visible-grace-seconds` lease grace are unchanged.
+  `--visible-grace-seconds` lease grace are unchanged. 0.4.0 also tightens three tools:
+  `login` answers 400 for a malformed selector before touching the page and points a
+  credential-less call at `watch`; `upload_file` answers 400 for a path that is missing,
+  a directory or unreadable instead of reporting a false success; `wait_for.timeout_ms`
+  is capped at 120000 as the manifest says.
 
 ## License
 

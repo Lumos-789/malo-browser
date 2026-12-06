@@ -496,11 +496,15 @@ tests/python/         # Python 客户端的离线用例
 - malo session 401 → 必须同时带 lease token 与 session token；用别的 session 的 token
   会被拒绝。长时间空闲后 404 → session 已被回收；经调试口关掉页面后立刻 404 → session 随
   页面结束了。两种情况都新建一个。
-- daemon 起不来 → 另一个 daemon 占着这个数据目录；停掉它，或换 `--data-dir`。
+- daemon 起不来 → 另一个 daemon 占着这个数据目录；停掉它，或换 `--data-dir`。若报错说 broker 文件
+  指向的 pid 还在运行、`/health` 却无响应，这个 pid 多半是被复用的无关进程，不要结束它：确认端口上
+  确实没有 malo daemon，把数据目录里的 `broker.json` 改名或删除后再启动。
 - `watch` 返回 400 并提到 `--allow-focus` → `focus: true` 需要 daemon 带这个参数启动；否则窗口只以
   不抢焦点的方式出现。`login` 直接拒绝 `focus` / `keep_visible`（watch 模式已在 0.4.0 删除）。
 - 客户端提示运行中的 daemon 比本仓旧、且还有别的 agent 占着租约，拒绝重启 → 等它们结束，或自己停掉
   daemon；报错里列了占用的 agent 与 pid。
+- Python 客户端报「Electron 二进制还没下载」→ `electron` 包要到第一次运行才下载二进制，`npm install`
+  不下载它，而客户端直接读这个文件；在仓里跑一次 `npx install-electron`。
 
 ## 副作用
 
@@ -520,8 +524,9 @@ tests/python/         # Python 客户端的离线用例
   启动时清掉匿名 session 的 partition 与闲置 profile 的网页缓存。
 - 登录态只在指定 `profile` 的 session 上保留，直到 `DELETE /v1/profiles/:name`。
 - 页面权限与 `window.open` 默认拒绝，session 通过 `permissions` 与 `popup` 点名才放开。
-  下载允许，但只能落进当前 session 自己的 `downloads/` 目录（文件名已消毒）；演示端
-  （Stage）另按场景策略决定是否放行下载。
+  下载允许，但只能落进当前 session 自己的 `downloads/` 目录（加时间戳前缀，页面给出的文件名原样保留，
+  中文等非 ASCII 字符不折成下划线，只替换文件系统不允许的字符）；演示端（Stage）另按场景策略决定
+  是否放行下载。
 
 ## 限制
 
@@ -550,6 +555,9 @@ tests/python/         # Python 客户端的离线用例
   `wait_for {"human":true}`、`login mode=watch` 与 409 错误码
   `E_PAUSED_BY_HUMAN` / `E_STOPPED_BY_HUMAN`。`watch` 本身保留为纯显示工具：显示 / 收起、
   `focus` + `--allow-focus`、人关窗后的换窗续活、`--visible-grace-seconds` 租约宽限均不变。
+  0.4.0 另有三处收紧：`login` 对语法非法的选择器直接 400（不碰页面），不带凭据时报错指向 `watch`；
+  `upload_file` 对不存在、是目录或不可读的路径返回 400，不再报假成功；`wait_for.timeout_ms`
+  按清单以 120000 为上界。
 
 ## 许可
 
