@@ -20,6 +20,16 @@ with acquire_lease("my-agent") as lease:
   `heartbeat=False` to call `lease.heartbeat()` yourself. A lease whose
   heartbeat failed is reported as lost on the next call instead of surfacing as
   a confusing connection error.
+- **Holder tracking is on by default and can be switched off.** `acquire_lease` sends this
+  process's pid as `holder_pid`, so the daemon releases the lease and its windows seconds
+  after the process exits. A caller whose session must outlive the process — a driver that
+  runs one command per process and re-attaches from saved lease credentials — passes
+  `track_holder=False`: the request leaves `holder_pid` out and the lease falls back to the
+  TTL (a window shown to a human keeps the daemon's visible grace). Such a caller must close
+  its sessions and `release()` itself, because a forgotten window now lingers until the TTL
+  or the grace runs out. `open_session` does not take the flag. Within one process, repeated
+  calls for the same `agent_id` return the same lease, and the latest call decides whether
+  the process is tracked.
 - **Timeouts follow the daemon.** `session.call` waits as long as the daemon may
   take for that tool (`login` and `run_steps` are longer than the default). A
   read timeout is reported as a timeout, not as "cannot connect".

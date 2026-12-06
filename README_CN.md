@@ -155,6 +155,11 @@ cat ~/.malo-browser/broker.json
 正在进行、或窗口正显示给人看的 session 不会被空闲回收。会话关闭时页面随之销毁；某个会话里的
 异常不会让整个 daemon 退出。
 
+会话要跨命令存活的调用方（例如一条命令一个进程的驱动器）不能让 daemon 跟踪持有者进程：第一条
+命令一退出，会话就会被当成没人接管收走。这类调用方用 `acquire_lease(..., track_holder=False)`，
+请求里不带 `holder_pid`，租约回到按 TTL 回收（窗口正显示给人的会话仍有 30 分钟宽限）；代价是
+忘了 `release` 的窗口要等 TTL 或宽限期过去才回收。默认行为不变，其余调用方照旧被跟踪。
+
 新 session 需要同时带 lease token 和自己的 session token；拿 session A 的 token 访问
 session B 会返回 401。`width` / `height` 是页面视口尺寸。不带 `profile` 的 session 是匿名的，
 关闭即清空；创建时带 `{"profile":"work"}` 的 session 共享该 profile 的 cookies 与 storage，

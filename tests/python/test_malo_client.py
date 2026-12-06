@@ -34,6 +34,7 @@ class FakeDaemon:
         self.version = version or malo._repo_version() or "0.0.0"
         self.token = BROKER_TOKEN
         self.leases: dict[str, dict] = {}
+        self.lease_requests: list[dict] = []
         self.heartbeats: list[str] = []
         self.tool_calls: list[tuple[str, dict]] = []
         self.state_leases: list[dict] = []
@@ -91,6 +92,8 @@ class FakeDaemon:
                 if self.path == "/v1/leases":
                     if not self._authorized(BROKER_TOKEN):
                         return
+                    with outer.log_lock:
+                        outer.lease_requests.append(body)
                     # 同 agent 名 + 同持有者复用，与 daemon 的规则一致
                     for existing in outer.leases.values():
                         if existing["agent_id"] == body.get("agent_id") and \
@@ -232,6 +235,36 @@ class LeaseTests(ClientCase):
         lease = self.acquire()
         try:
             self.assertEqual(self.daemon.leases[lease.lease_id]["holder_pid"], os.getpid())
+        finally:
+            lease.release()
+
+    def test_track_holder_false_leaves_the_pid_out_so_the_lease_outlives_this_process(self):
+        # 会话要跨命令存活的调用方：进程退了租约也不能被回收，所以请求里不能有 holder_pid
+        lease = self.acquire(track_holder=False)
+        try:
+            request = self.daemon.lease_requests[-1]
+            self.assertNotIn("holder_pid", request)
+            self.assertEqual(request["holder"], malo._holder(), "持有者标识照旧带：同进程仍复用同一份租约")
+            self.assertIsNone(self.daemon.leases[lease.lease_id]["holder_pid"])
+            self.assertIsNotNone(lease._hb_thread, "不跟踪持有者不影响后台续租")
+        finally:
+            lease.release()
+
+    def test_the_latest_acquire_call_decides_whether_this_process_is_tracked(self):
+        untracked = self.acquire(track_holder=False)
+        tracked = self.acquire()
+        try:
+            self.assertEqual(untracked.lease_id, tracked.lease_id)
+            self.assertNotIn("holder_pid", self.daemon.lease_requests[0])
+            self.assertEqual(self.daemon.lease_requests[-1]["holder_pid"], os.getpid())
+        finally:
+            untracked.release()
+
+    def test_open_session_still_sends_the_pid(self):
+        lease, _session = malo.open_session("agent-under-test", "https://example.invalid/",
+                                            broker_file=self.broker_file)
+        try:
+            self.assertEqual(self.daemon.lease_requests[-1]["holder_pid"], os.getpid())
         finally:
             lease.release()
 

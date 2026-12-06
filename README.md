@@ -172,6 +172,14 @@ lease with a request still running does not expire, and a session with an operat
 flight or a window shown to a human is never idle-reaped. Closing a session destroys its
 page at once; the daemon never exits because of an exception in one session.
 
+A caller whose session must outlive the process — a driver that runs one command per
+process, say — must not have its holder process tracked: the first command's exit would
+take the session with it. Such a caller passes `acquire_lease(..., track_holder=False)`.
+The request then leaves `holder_pid` out and the lease falls back to the TTL (a session
+whose window is shown to a human keeps its 30-minute grace); the price is that a forgotten
+`release` leaves the window up until the TTL or the grace runs out. The default is
+unchanged: every other caller is still tracked.
+
 A session needs both the lease token and its own session token; a session token from
 session A cannot read session B (401). `width` / `height` are the page viewport. Sessions
 without a `profile` are anonymous and are wiped on close; sessions created with

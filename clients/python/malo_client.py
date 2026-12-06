@@ -419,13 +419,18 @@ def acquire_lease(agent_id: str, required_tools: tuple[str, ...] = BASE_REQUIRED
                   log_path: Path | None = None,
                   required_features: tuple[str, ...] = BASE_REQUIRED_FEATURES,
                   debug_port: int | None = None, broker_file: Path | str | None = None,
-                  daemon_args: list[str] | None = None, heartbeat: bool = True) -> "MaloLease":
+                  daemon_args: list[str] | None = None, heartbeat: bool = True,
+                  track_holder: bool = True) -> "MaloLease":
     """ensure daemon → 租约 → capabilities 校验。
 
     租约按「agent_id + 本进程持有者」发：同一进程里重复申请复用同一租约；不同进程
     即使同名也各拿各的，谁的 close/release 都不会放掉并行兄弟的会话。
     默认起一条后台线程按租约 TTL 的三分之一续租：agent 想事情再久，租约也不会
     因为「没发请求」过期；release() 时线程随之停止。
+    track_holder=False：请求不带本进程 PID，daemon 不跟踪持有者进程，租约按 TTL 回收
+    （窗口显示给人的会话另有可见宽限）。给会话要跨命令存活的调用方用（一条命令一个
+    进程的驱动器）；代价是忘了 release 的窗口要等 TTL 或宽限期过去才回收。同一进程对
+    同一个 agent_id 重复申请拿到的是同一份租约，跟不跟踪以最后一次申请为准。
     """
     broker = ensure_daemon(log_path=log_path, debug_port=debug_port, broker_file=broker_file,
                            daemon_args=daemon_args)
@@ -434,8 +439,10 @@ def acquire_lease(agent_id: str, required_tools: tuple[str, ...] = BASE_REQUIRED
     if not token:
         raise MaloError(f"{broker_file or BROKER_JSON} 缺 token（daemon 端点 {endpoint}），无法租约")
     with _ACQUIRE_LOCK:
-        lease = _http("POST", f"{endpoint}/v1/leases",
-                      {"agent_id": agent_id, "holder": _holder(), "holder_pid": os.getpid()},
+        request: dict = {"agent_id": agent_id, "holder": _holder()}
+        if track_holder:
+            request["holder_pid"] = os.getpid()
+        lease = _http("POST", f"{endpoint}/v1/leases", request,
                       {"x-malo-broker-token": token})
         ml = MaloLease(endpoint=lease["endpoint"], token=lease["token"],
                        lease_id=lease["lease_id"], agent_id=agent_id,
