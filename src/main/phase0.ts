@@ -165,6 +165,15 @@ async function runScenario(
   return { highlightAtMs };
 }
 
+export function explainFixtureNotReady(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  // 原始报错必须原样留在最前面：退出码（index.ts）与失败证据的错误码都是从报错文本里认出来的
+  return new Error(
+    `${message}。record 模式跑的是内置 fixture 的固定脚本，只认内置 fixture 页（--plain 也一样）：要先 npm run build 并启动 fixture 静态服务（python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture），--url 指向它（默认 http://127.0.0.1:4788/index.html）；要录任意页面，按 schemas/scene.schema.json 写场景，再用 --mode=app --autorun=<scene> --scenes=<dir> 运行`,
+    { cause: error },
+  );
+}
+
 async function openStage(opts: Options) {
   const showMode: ShowMode = opts.windowMode;
   if (process.env.DEMO_DEBUG) console.error("[malo-browser] opening stage");
@@ -180,7 +189,11 @@ async function openStage(opts: Options) {
     if (process.env.DEMO_DEBUG) console.error("[malo-browser] url loaded, attaching cdp");
     await page.attach({ focusEmulation: opts.focusEmulation });
     if (process.env.DEMO_DEBUG) console.error("[malo-browser] cdp attached");
-    await page.waitFor("[data-demo-state='ready']", 20000);
+    try {
+      await page.waitFor("[data-demo-state='ready']", 20000);
+    } catch (error) {
+      throw explainFixtureNotReady(error);
+    }
     if (process.env.DEMO_DEBUG) console.error("[malo-browser] fixture ready");
     const viewport = await page.viewport();
     const nodeExposed = await page.nodeExposed();

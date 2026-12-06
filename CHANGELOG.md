@@ -2,8 +2,8 @@
 
 ## 0.4.1
 
-0.4.0 发布后一轮深度审查的修复：七处缺陷，工具清单、事件名与能力清单不变。其中三处收紧落在文档早已写明、
-实现却没做到的地方——选择器语法错误回 400、参数上界、不报假成功。
+0.4.0 发布后一轮深度审查的修复：七处缺陷、一处失败说明与一批文档更正，工具清单、事件名与能力清单不变。
+其中三处收紧落在文档早已写明、实现却没做到的地方——选择器语法错误回 400、参数上界、不报假成功。
 
 - **Python 客户端在全新克隆里能走通主路径。**`electron` 包没有安装脚本：`npm install` 只装包，二进制要到
   第一次 `require('electron')` 才下载，而客户端直接读 `node_modules/electron/path.txt`——照技能说明装完
@@ -37,8 +37,39 @@
   `peerDependenciesMeta`，全新克隆 `npm install` 之后工作区即变脏、之后的 `git pull` 被拒；补齐这 9 行，
   依赖版本不变。
 
-验证：typecheck、457 条 vitest 用例、26 条 Python 客户端离线用例（Python 3.9 与 3.14 各一遍）、隔离 daemon 的
-端到端探针（隐藏会话，覆盖上述每一项；登录段与上传段按 `scripts/malo-smoke.mjs` 复刻）全绿。
+- **`--mode=record` 对非 fixture 页的失败说明点名原因与出路。**record 跑的是内置 fixture 的固定脚本，对别的
+  页面（带不带 `--plain` 都一样）只能等 20 秒后以 `E_SELECTOR_NOT_FOUND` 退出，报错只有「找不到可见元素」。
+  现在报错与失败证据的 `error.message` 里说明只认内置 fixture 页（要先 `npm run build` 并起 fixture 静态服务）、
+  要录任意页面按 `schemas/scene.schema.json` 写场景再用 `--mode=app --autorun=<scene> --scenes=<dir>`；原始报错
+  原样留在前面，退出码、错误码与对内置 fixture 页的录制结果不变。
+
+- **补上三处一直没有单元测试守着的承诺。**密码框不回显、导航闸门（只放行不带凭据的 http/https）、右键菜单的
+  「后退 / 前进」没有历史时不可点——此前把这些实现改坏，用例照样全过。现在 `validateUrl`、页面自己发起的导航与
+  服务端重定向过闸门、snapshot 与 extract 页面脚本里的密码框脱敏（脚本在用例里真的执行）、菜单项的 `enabled`
+  各自有用例；`scripts/malo-smoke.mjs` 在 snapshot 断言旁补一条 extract 对密码框返回 `[redacted]`。产品代码未改。
+
+- **文档与帮助文案更正。**`package.json` 描述与 `docs/malo-browser.md` 的工具数由 26 改回 27，并把
+  `package.json`、仓根 `marketplace.json` 与两份 docs 的工具数纳入防漂移用例。`--help` 与技能说明把
+  `--mode=stage` 写成「可见」，实际默认窗口模式是 `hidden`，与 README 统一为要看到窗口传 `--window-mode=inactive`。
+  README 的控制 API 示例补上 `scene.load`、`recorder.start` / `recorder.stop`（原示例照做是 400
+  `E_SCENE_NOT_FOUND`，也不出片）。`docs/malo-tools.md` 的 `drag` 参数名改成清单里的 `from_x` / `from_y` /
+  `to_x` / `to_y`；`docs/accounts.md` 写明 `success_selector` 与 `success_url` 都配时两个都要满足；
+  `docs/malo-browser.md`「不做」删掉早已完成的改名一条；技能说明的 sanity gate 去掉 `npm test` 已包含的
+  `test:client`。独立 data-dir 一节与 Python 客户端 README 写明：daemon 要先手动带端口启动、客户端只按 broker
+  文件找，`--mode` / `--data-dir` / `--daemon-port` 由客户端管理、经 `daemon_args` 传入会被拒。安装段补上
+  `npm install` 不下载 Electron 二进制（先跑一次 `npx install-electron`，`ELECTRON_MIRROR` 指向镜像），Python 3 的
+  用途写全（fixture 静态服务、Python 客户端与它的离线用例）。
+
+- **补记 0.4.0。**v0.4.0 的最后一个提交（仓库根目录带市场清单）没有进当时的条目：仓库根目录新增
+  `marketplace.json`，本仓库可以直接当 ZCode 插件市场添加（添加插件市场时填 `Lumos-789/malo-browser`；命令行
+  `zcode plugins install malo-browser@malo-browser -s user`），ZCode 的安装来源从 `malo-browser@dev-oss-projects`
+  改为它；DSH 用 Release 附带的预构建安装包 `malo-browser-<版本>-dsh.tgz`。
+
+验证：typecheck、485 条 vitest 用例、26 条 Python 客户端离线用例（Python 3.9 与 3.14 各一遍）、隔离 daemon 的
+端到端探针（隐藏会话，覆盖上述每一项；登录段与上传段按 `scripts/malo-smoke.mjs` 复刻）全绿。第二批另有：
+record 模式在临时克隆里对非 fixture 页（带与不带 `--plain`）仍以退出码 2 结束、报错与失败证据点名原因与出路，
+对内置 fixture 页的录制结果不变；两份 README 的控制 API 代码块原样执行，每条都是 200 且输出目录生成录像与
+证据；新增用例在把对应实现逐个改坏时全部变红。
 
 ## 0.4.0
 

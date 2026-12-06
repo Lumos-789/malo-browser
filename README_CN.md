@@ -24,7 +24,8 @@
 - `PATH` 上有 ffmpeg 与 ffprobe（先查 `PATH`，再回退到 Homebrew / 本地安装目录）；
   缺失时以退出码 3 结束。
 - macOS 是已验证路径：窗口模式与录制在 macOS 上实测，隐藏模式使用 accessory 激活策略。
-- Python 3 仅用于起内置 fixture 静态服务（`python3 -m http.server`）。
+- Python 3 用于起内置 fixture 静态服务（`python3 -m http.server`）、Python 客户端及其离线用例
+  （`npm test` 会跑）。
 - git。
 
 ### 从源码
@@ -39,6 +40,10 @@ npm run build
 `npm run build` 用 tsc 编译主进程、用 vite 打包 fixture 与 director 控制台。
 `npm run typecheck` 只做类型检查、不产物；`npm test` 跑 vitest 单元测试和 Python 客户端的离线用例；
 `npm run test:client` 只跑客户端这一套。
+
+`npm install` 不下载 Electron 二进制：本仓锁定的 `electron` 包没有安装脚本，二进制要到第一次
+`require('electron')` 才下载。用 Python 客户端之前先跑一次 `npx install-electron`（客户端直接读
+二进制路径）。二进制从 Electron 的 GitHub Release 下载，`ELECTRON_MIRROR` 可以指向镜像。
 
 ### 插件形态
 
@@ -299,13 +304,24 @@ take 仍保留视频与失败 evidence。
 命令走与 Director 相同的 `dispatchCommand` 通道：
 
 ```bash
+# $PORT 是控制 API 端口（默认 7317）；$TOKEN 是 <out>/control.json 里的 token
 curl http://127.0.0.1:$PORT/health
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/state
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/scenes
+# 一个 take 按这个顺序：加载场景、开录制、跑场景、停录制
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"cmd":"scene.load","args":{"sceneId":"report-review"}}' http://127.0.0.1:$PORT/command
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"cmd":"recorder.start","args":{}}' http://127.0.0.1:$PORT/command
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
   -d '{"cmd":"run.start","args":{"mode":"record"}}' http://127.0.0.1:$PORT/command
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"cmd":"recorder.stop","args":{}}' http://127.0.0.1:$PORT/command
 curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/events
 ```
+
+take 必须按这个顺序来：没加载场景就 `run.start` 是 400 `E_SCENE_NOT_FOUND`，不先
+`recorder.start` 的运行不出片。`scripts/control-smoke.mjs` 发的就是这四条命令。
 
 `x-demo-token: $TOKEN` 与 bearer 头等价。`POST /command` 成功返回 200 与
 `{"ok":true,"result":...}`；`DemoError` 映射为 400，`E_PROFILE_LOCKED` /

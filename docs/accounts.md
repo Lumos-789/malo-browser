@@ -64,7 +64,7 @@ steps:
 3. 打开登录页，并在输入前再次核对页面来源
 4. 等待用户名、密码和提交按钮可见
 5. 通过真实鼠标/键盘事件填写并提交
-6. 等待 `success_selector` 或 `success_url`
+6. 等待成功条件：配了 `success_selector` 就等它可见，配了 `success_url` 就等页面地址包含它；两个都配时先等选择器、再等 URL，两个都要满足
 
 录制证据中的步骤详情固定为 `signed in with account "<account_id>"`。密码不会进入
 场景变量、Runner 快照、SSE、错误详情或 evidence JSON；账户文件中的用户名和

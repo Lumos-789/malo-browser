@@ -94,7 +94,7 @@ export const USAGE = `Malo Browser — 演示用浏览器
 用法：electron . --mode=<stage|record|smoke|app|daemon> [参数]
 
 模式：
-  stage    可见 Stage，手动体验页面（默认）
+  stage    Stage，手动体验页面（默认模式；窗口默认隐藏，要看到窗口传 --window-mode=inactive）
   record   无头录制（默认 10 秒）
   smoke    冒烟录制（默认 3 秒）
   app      Director 控制台 + Stage（场景、控制 API）

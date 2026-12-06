@@ -28,7 +28,8 @@ This is a working prototype (0.4.1): hidden recording, physical CDP input, an ov
   fallback directories); missing binaries exit with code 3.
 - macOS for the verified path: window modes and recording are tested there, and hidden
   mode uses the accessory activation policy.
-- Python 3 only for the bundled fixture static server (`python3 -m http.server`).
+- Python 3 for the bundled fixture static server (`python3 -m http.server`), the Python
+  client and its offline tests, which `npm test` runs.
 - git.
 
 ### From source
@@ -44,6 +45,12 @@ npm run build
 director console with vite. `npm run typecheck` type-checks the main and renderer
 projects without emitting, `npm test` runs the vitest unit suite and the offline tests of
 the Python client, and `npm run test:client` runs the client suite alone.
+
+`npm install` does not download the Electron binary: the `electron` package pinned here has
+no install script, and the binary is only fetched the first time `require('electron')` runs.
+Run `npx install-electron` once before using the Python client, which reads the binary path
+directly. The download comes from the Electron GitHub release; `ELECTRON_MIRROR` points it
+at a mirror.
 
 ### Plugin packaging
 
@@ -330,13 +337,25 @@ Started with `--control-api=true` (or `npm run start:control`), it binds
 `127.0.0.1:7317` by default and drives the same `dispatchCommand` path as the Director:
 
 ```bash
+# $PORT is the control port (7317 by default); $TOKEN is the token in <out>/control.json
 curl http://127.0.0.1:$PORT/health
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/state
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/scenes
+# one take, in this order: load the scene, start the recorder, run it, stop the recorder
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"cmd":"scene.load","args":{"sceneId":"report-review"}}' http://127.0.0.1:$PORT/command
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"cmd":"recorder.start","args":{}}' http://127.0.0.1:$PORT/command
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
   -d '{"cmd":"run.start","args":{"mode":"record"}}' http://127.0.0.1:$PORT/command
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"cmd":"recorder.stop","args":{}}' http://127.0.0.1:$PORT/command
 curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:$PORT/events
 ```
+
+A take needs that order: `run.start` before `scene.load` answers 400 `E_SCENE_NOT_FOUND`,
+and a run without `recorder.start` leaves no video. `scripts/control-smoke.mjs` sends the
+same four commands.
 
 `x-demo-token: $TOKEN` is accepted as the equivalent of the bearer header.
 `POST /command` returns 200 with `{"ok":true,"result":...}`; `DemoError` maps to 400,

@@ -3,7 +3,7 @@
   "productName": "Malo Browser",
   "version": "0.4.1",
   "private": true,
-  "description": "Agent browser runtime (a daemon handing out port leases with isolated, profile-backed sessions that agents drive through 26 session tools) and a scripted web demo tool with hidden 1080p30 recording and evidence files",
+  "description": "Agent browser runtime (a daemon handing out port leases with isolated, profile-backed sessions that agents drive through 27 session tools) and a scripted web demo tool with hidden 1080p30 recording and evidence files",
   "license": "MIT",
   "keywords": [
     "dsh-plugin",

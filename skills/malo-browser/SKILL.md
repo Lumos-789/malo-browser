@@ -34,8 +34,13 @@ npm install
 npm run build
 ```
 
-Sanity gate: `npm run typecheck && npm test && npm run test:client` — all green before
-anything else.
+`npm install` does not download the Electron binary (the pinned `electron` package has no
+install script): run `npx install-electron` once after it, before the Python client is used —
+the client reads the binary path directly. The download comes from the Electron GitHub
+release; `ELECTRON_MIRROR` points it at a mirror.
+
+Sanity gate: `npm run typecheck && npm test` — all green before anything else (`npm test`
+already runs the Python client suite).
 
 ## Agent runtime (the main use)
 
@@ -127,7 +132,8 @@ profile in the daemon. Playwright-style direct CDP work belongs in its own daemo
 2. Hidden 10s recording (no window, no focus steal, no Dock icon):
    `npx electron . --mode=record --seconds=10 --out=evidence --label=hidden` →
    `evidence/hidden.mp4` + `hidden.evidence.json`; exit 0 only when self-checks pass.
-3. Visible stage for manual browsing: `npx electron . --mode=stage`
+3. Visible stage for manual browsing: `npx electron . --mode=stage --window-mode=inactive`
+   (the default window mode is `hidden`, so without the flag no window shows)
 4. Director console + control API: `npm run start:control` (loopback only; token in
    `<out>/control.json`, 0600)
 5. Full scripted scene: `npx electron . --mode=app --autorun=report-review --scenes=fixtures/scenes`

@@ -32,13 +32,19 @@ with acquire_lease("my-agent") as lease:
   effect; while leases exist it refuses and names the agents that hold them.
 - **Daemon flags.** `daemon_args=[...]` or the `MALO_DAEMON_ARGS` environment
   variable add flags at cold start (for example `--proxy-server=...`); an
-  already running daemon is reused as is.
+  already running daemon is reused as is. `--mode`, `--data-dir` and
+  `--daemon-port` are managed by the client and are refused with a
+  `ValueError` when passed this way (`--data-dir` is the directory
+  `broker_file` lives in).
 - **Import scope is explicit.** `import_profile_login` requires `domains`.
 - The library logs to stderr. `broker_file=` points the client at another data
-  directory's daemon. If that broker file carries no token while its port is already
-  taken — usually the shared daemon — the client refuses: it never adopts that daemon and
-  cannot start a separate one on another port itself, so start it by hand first (see
-  "每个消费方用独立 data-dir" in `docs/malo-browser.md`).
+  directory's daemon. Start that daemon by hand first, with its own port (see
+  "每个消费方用独立 data-dir" in `docs/malo-browser.md`): the client finds a daemon
+  through its broker file and, when it has to spawn one itself, only uses the default
+  port (or the port that same broker file last recorded). If the broker file carries
+  no token while its port is already taken — usually the shared daemon — the client
+  refuses: it never adopts that daemon and cannot start a separate one on another
+  port itself.
 - **Spawning names what is missing.** The `electron` npm package downloads its binary on
   first `require`, not on `npm install`, and the client reads
   `node_modules/electron/path.txt` directly. Each missing piece is reported with the

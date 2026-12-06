@@ -2,7 +2,7 @@
 
 malo-browser 是给 agent 用的 Web 执行层：一个常驻后台 daemon 向多个 agent 分发端口租约，
 每个租约下可以创建多个互相隔离的浏览 session。它不是人类主浏览器，也不要求有可见窗口。
-agent 用 26 个 session 工具操作页面，工具的契约见 [malo-tools.md](malo-tools.md)。
+agent 用 27 个 session 工具操作页面，工具的契约见 [malo-tools.md](malo-tools.md)。
 
 - 多 agent 各自拿到稳定端口，不互相抢
 - 同一端口下多 session 的 cookies、页面、下载和日志互不串用
@@ -127,7 +127,11 @@ electron . --mode=daemon --data-dir=/tmp/malo-dev \
 ```
 
 `broker.json` 落在 data-dir 里，所以客户端按各自的 broker 文件找各自的 daemon，互不干扰
-（Python 客户端传 `broker_file=`）。
+（Python 客户端传 `broker_file=`）。这个 daemon 要像上面这样先手动带端口启动：Python 客户端只按
+broker 文件找 daemon，自己拉起时用默认端口（或该 broker 文件里上次记下的端口），没法替你指定别的端口。
+`--mode`、`--data-dir`、`--daemon-port` 这三个参数由客户端自己管理（`--data-dir` 取 `broker_file` 所在的
+目录），不能通过 `daemon_args=` / `MALO_DAEMON_ARGS` 传入，传了直接报 `ValueError`；其余参数（如
+`--proxy-server=`）照常可以传。
 
 ### CDP 调试口
 
@@ -341,7 +345,6 @@ lease 释放和端口归还。多进程并行、长操作不被回收、启动�
 
 ## 不做
 
-- 把整个仓库或包名改成 malo-browser
 - delivery-video adapter 拆分
 - 新的 1080p capture 实现
 - 把登录页做成可定制的站点适配层

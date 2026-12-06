@@ -103,7 +103,7 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
   方向键、F1–F12。`modifiers` 是位掩码：Alt=1、Ctrl=2、Meta/Cmd=4、Shift=8。Cmd+A/C/V/X/Z 映射到编辑命令，
   其他 Meta 组合返回 `E_UNSUPPORTED`（避免合成系统级按键）。
 - `hover`、`focus`、`select`（按 `value` 或 `label`）、`scroll_into_view`。
-- `drag`：`from` 按下、插值移动、`to` 释放，`steps` 控制步数；坐标是顶层坐标，iframe 里的元素先用 `extract mode=rect` 取中心点。
+- `drag`：在 `from_x` / `from_y` 按下、插值移动、在 `to_x` / `to_y` 释放，`steps` 控制步数；坐标是顶层坐标，iframe 里的元素先用 `extract mode=rect` 取中心点。
 - `scroll`：鼠标滚轮。落点默认是视口中心（打在角落会滚到固定侧栏上），可用 `x` / `y` 指定；给了 `frame` 就落在该 iframe 的中心。
   返回时滚动位置已稳定，紧接着读到的就是滚完的位置。
 - `upload_file`：把本机文件放到 `input[type=file]` 上（输入框可以不可见，页面需要时先点上传按钮）。

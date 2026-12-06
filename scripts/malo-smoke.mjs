@@ -699,6 +699,15 @@ async function runSmoke(brokerFile) {
     "snapshot 没有标记密码输入框",
   );
   assert(!loginSnapshot.text.includes(typedSecret), "snapshot 泄露了密码框内容");
+  const loginExtract = await sessionCall(leaseB, b1, b1Path("/tools/extract"), {
+    method: "POST",
+    body: { selector: "#password", mode: "text", all: false },
+  });
+  assert(
+    loginExtract.status === 200 && loginExtract.json?.result?.matches?.[0]?.text === "[redacted]",
+    `extract 没有脱敏密码框（status=${loginExtract.status}）`,
+  );
+  assert(!loginExtract.text.includes(typedSecret), "extract 泄露了密码框内容");
 
   // --- watch：默认 daemon 拒绝 focus=true；show 显示、再收起，事件留痕但没有人机信号 ---
   const focusRefused = await sessionCall(leaseB, b1, b1Path("/tools/watch"), {

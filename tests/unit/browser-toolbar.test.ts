@@ -193,6 +193,7 @@ describe("BrowserToolbar", () => {
     item(toolbar, "后退").click?.();
     item(toolbar, "前进").click?.();
     expect([page.backs, page.forwards]).toEqual([0, 0]);
+    expect([item(toolbar, "后退").enabled, item(toolbar, "前进").enabled]).toEqual([false, false]);
 
     page.canGoBack = true;
     page.canGoForward = true;

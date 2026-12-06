@@ -157,6 +157,27 @@ describe("malo-browser tool manifest", () => {
     expect(Number(match![1])).toBe(MALO_TOOLS.length);
   });
 
+  it("keeps the session tool count in package.json, marketplace.json and the docs equal to MALO_TOOLS.length", () => {
+    const readText = (rel: string) => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
+    const marketplace = JSON.parse(readText("marketplace.json")) as {
+      plugins: { description: string; description_i18n: Record<string, string> }[];
+    };
+    const entry = marketplace.plugins.find((plugin) => plugin.name === "malo-browser")!;
+    const texts: [string, string][] = [
+      ["package.json description", (JSON.parse(readText("package.json")) as { description: string }).description],
+      ["marketplace.json description", entry.description],
+      ["marketplace.json description_i18n.en", entry.description_i18n.en],
+      ['marketplace.json description_i18n.zh-CN', entry.description_i18n["zh-CN"]],
+      ["docs/malo-browser.md", readText("docs/malo-browser.md")],
+      ["docs/malo-tools.md", readText("docs/malo-tools.md")],
+    ];
+    for (const [label, text] of texts) {
+      const counts = [...text.matchAll(/(\d+)\s*(?:个\s*)?session\s*(?:tools|工具)/g)].map((match) => Number(match[1]));
+      expect(counts.length, `${label} 缺少 session 工具数声明`).toBeGreaterThan(0);
+      for (const value of counts) expect(value, label).toBe(MALO_TOOLS.length);
+    }
+  });
+
   it("routes tool calls to page operations", async () => {
     const session = fakeSession();
     await invokeMaloTool("navigate", { url: "https://example.com", settle_ms: 100 }, session);
