@@ -198,12 +198,46 @@ async function runSmoke(brokerFile) {
     </script>
   </body></html>`;
 
+  // 服务端判定的登录页：表单 POST 到服务端，密码不出现在页面脚本里；错误凭据由服务端重新渲染出报错
+  const LOGIN_POST_PAGE = `<!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <title>Malo smoke test login</title>
+    </head>
+    <body>
+      <h1>Smoke test login</h1>
+      <form id="login" method="post" action="/post-login">
+        <input id="username" name="username" autocomplete="username" />
+        <input id="password" name="password" type="password" autocomplete="current-password" />
+        <p id="error" role="alert">__ERROR__</p>
+        <button id="submit" type="submit">Sign in</button>
+      </form>
+    </body>
+  </html>`;
+
   let smokePort = 0;
   const loginServer = createServer((request, response) => {
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     const url = request.url ?? "/";
+    if (request.method === "POST" && url.startsWith("/post-login")) {
+      void (async () => {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const fields = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
+        if (fields.get("username") === "demo" && fields.get("password") === "secret") {
+          response.writeHead(302, { location: "/signed-in" });
+          response.end();
+          return;
+        }
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end(LOGIN_POST_PAGE.replace("__ERROR__", "Invalid credentials"));
+      })();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     let page;
     if (url.startsWith("/signed-in")) page = "<!doctype html><title>Signed in</title><h1>Signed in</h1>";
+    else if (url.startsWith("/post-login")) page = LOGIN_POST_PAGE.replace("__ERROR__", "");
     else if (url.startsWith("/lab")) page = LAB_PAGE;
     else if (url.startsWith("/grand")) page = GRAND_PAGE;
     else if (url.startsWith("/host")) {
@@ -238,6 +272,21 @@ async function runSmoke(brokerFile) {
       // callers assert on status and text for non-JSON failures
     }
     return { status: response.status, json, text };
+  }
+
+  /** 一条请求必须在时限内回来：回不来就是被挂住了，带着说明失败，而不是让整条冒烟卡死。 */
+  async function within(ms, message, call) {
+    let timer;
+    try {
+      return await Promise.race([
+        call(),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error(message)), ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   function brokerCall(broker, path, options = {}) {
@@ -687,6 +736,73 @@ async function runSmoke(brokerFile) {
   assert(badLogin.json.result.reason === "login_error", `错误凭据原因不对：${badLogin.json.result.reason}`);
   assert(!badLogin.text.includes("wrong-secret"), "错误凭据响应回显了密码");
 
+  // --- 服务端判定的登录：错误凭据由服务端重新渲染出报错，同一页面用对凭据重试必须判成功 ---
+  // 点了提交、导航提交之前，页面上还是那一句 "Invalid credentials"；把它当成这次提交的报错就会误判成失败
+  const postLoginUrl = `${loginBase}/post-login`;
+  await sessionCall(leaseB, b1, b1Path("/navigate"), { method: "POST", body: { url: postLoginUrl } });
+  const wrongPostLogin = await sessionCall(leaseB, b1, b1Path("/tools/login"), {
+    method: "POST",
+    body: { mode: "password", username: "demo", password: "wrong-secret" },
+  });
+  assert(
+    wrongPostLogin.status === 200 &&
+      wrongPostLogin.json.result.ok === false &&
+      wrongPostLogin.json.result.reason === "login_error",
+    `服务端判定的错误凭据原因不对：${wrongPostLogin.status} ${wrongPostLogin.text.slice(0, 300)}`,
+  );
+  const retryLogin = await sessionCall(leaseB, b1, b1Path("/tools/login"), {
+    method: "POST",
+    body: { mode: "password", username: "demo", password: "secret" },
+  });
+  assert(retryLogin.status === 200, `同页重试登录请求失败：${retryLogin.status} ${retryLogin.text}`);
+  assert(
+    retryLogin.json.result.ok === true && retryLogin.json.result.reason === "success",
+    `同页重试登录被判成失败：reason=${retryLogin.json.result.reason}（final_url ${retryLogin.json.result.final_url}）`,
+  );
+  assert(retryLogin.json.result.final_url.includes("/signed-in"), "同页重试登录后没有进入成功页");
+  assert(!retryLogin.text.includes("secret"), "同页重试登录的响应回显了密码");
+
+  // --- 动作瞬间失败、页面正在提交导航：失败截图可能永远不返回，请求必须带着原错误在时限内回来 ---
+  await sessionCall(leaseB, b1, b1Path("/navigate"), { method: "POST", body: { url: postLoginUrl } });
+  const boundedStepsStarted = Date.now();
+  const boundedSteps = await within(
+    15_000,
+    "失败步骤的失败截图把整批请求挂住了：15000ms 内没有返回",
+    () =>
+      sessionCall(leaseB, b1, b1Path("/tools/run_steps"), {
+        method: "POST",
+        body: {
+          steps: [
+            { type: "fill", selector: "#username", text: "demo" },
+            { type: "fill", selector: "#password", text: "secret" },
+            { type: "click", selector: "#submit" },
+            { type: "wait_for", selector: "#x", timeout_ms: 120001 },
+          ],
+        },
+      }),
+  );
+  const boundedStepsMs = Date.now() - boundedStepsStarted;
+  assert(boundedSteps.status === 200, `run_steps 请求失败：${boundedSteps.status} ${boundedSteps.text}`);
+  const boundedFailedStep = boundedSteps.json.result.steps[3];
+  assert(
+    boundedSteps.json.result.failed_step === 3 &&
+      boundedFailedStep.ok === false &&
+      boundedFailedStep.error.code === "E_UNSUPPORTED" &&
+      boundedFailedStep.error.message.includes("0-120000"),
+    `失败步骤没有带回真正的原因：${JSON.stringify(boundedFailedStep.error)}`,
+  );
+  // 截图拿不到就如实不带路径；这个会话之后的截图照常可用
+  const afterBoundedFailure = await sessionCall(
+    leaseB,
+    b1,
+    `/v1/sessions/${b1.session_id}/observe?mode=screenshot&max_chars=200`,
+  );
+  assert(
+    afterBoundedFailure.status === 200 &&
+      Buffer.from(afterBoundedFailure.json.screenshot.base64, "base64").length > 5_000,
+    `失败步骤之后会话的截图不正常：${afterBoundedFailure.status}`,
+  );
+
   await sessionCall(leaseB, b1, b1Path("/navigate"), { method: "POST", body: { url: loginUrl } });
   const typedSecret = "hunter2-smoke-secret";
   await sessionCall(leaseB, b1, b1Path("/tools/fill"), {
@@ -932,6 +1048,11 @@ async function runSmoke(brokerFile) {
         login: {
           password_ok: goodLogin.json.result.ok,
           wrong_password_reason: badLogin.json.result.reason,
+          same_page_retry_ok: retryLogin.json.result.ok,
+        },
+        failing_step_after_click: {
+          ms: boundedStepsMs,
+          failure_screenshot: boundedFailedStep.error.details?.screenshotPath ?? null,
         },
         profile: {
           name: profileName,

@@ -90,8 +90,16 @@ How to drive a page well:
   else is a 400 naming the path, never an empty upload.
 - `login` needs `username` and `password`; its `*_selector` arguments are checked for
   valid CSS syntax before anything is typed (a malformed one is a 400 naming the field).
+  Only an error that shows up after the submit counts as this attempt's `login_error`, so
+  retrying on the same page after a failed attempt works; an error message the page never
+  clears in place is reported when `timeout_ms` runs out. For a single-page app that only
+  hides the form, pass `success_selector` or `success_url_contains`.
 - `assert` returns HTTP 200 with the verdict on `result.ok`; read `result.checks` for
   expected/actual. `run_steps` batches tools and writes a report.
+- Screenshots — `observe` with `mode: "screenshot"` and the failure screenshots of actions,
+  `assert` and `navigate` — have a 3 s deadline, because a capture can stall while the page
+  commits a navigation. `observe` then answers 504 `E_STEP_TIMEOUT` (take it again); a failed
+  step then returns after about 3 s without a screenshot path, with its real error.
 - `window.open` never opens a new window: the blocked target comes back as
   `result.popup.url`; create the session with `"popup": "adopt"` to open such targets in
   the same page.
@@ -192,7 +200,7 @@ A misspelled flag fails fast; `--help` prints the full reference.
   that flag; otherwise the window appears without taking focus.
 - `E_SELECTOR_NOT_FOUND` mentioning an iframe → the `frame` index is stale; snapshot again.
 - `assert` is HTTP 200 with `result.ok: false` → the verdict; read `result.checks` and the
-  failure screenshot.
+  failure screenshot (absent when the capture hit its 3 s deadline).
 - 404 right after a page was closed over the CDP debug port → the session ended with its page.
 - `${env:NAME}` in scenes only reads `SCENE_`-prefixed variables (third-party scenes cannot
   read process secrets); `E_ACCOUNT_*` → check `MALO_BROWSER_ACCOUNTS` and the `password_env`.

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import {
   BrowserSession,
   type BrowserSessionOptions,
 } from "../../src/main/malo/browser-session";
+import { SCREENSHOT_TIMEOUT_MS } from "../../src/main/malo/screenshot";
 
 // vi.mock 的工厂在模块求值时执行，早于测试文件顶层语句，所以假实现放在 vi.hoisted 里
 const fake = vi.hoisted(() => {
@@ -96,7 +97,7 @@ const fake = vi.hoisted(() => {
     evaluate = vi.fn(async () => null);
     attach = vi.fn(async () => undefined);
     detach = vi.fn();
-    send = vi.fn(async () => ({}));
+    send = vi.fn(async () => ({ data: Buffer.from("png-bytes").toString("base64") }));
     onCdpEvent = vi.fn(() => () => undefined);
     lastLifecycleAt = vi.fn(() => undefined);
     constructor() {
@@ -454,6 +455,80 @@ describe("BrowserSession 下载落盘", () => {
     expect(landed("dir/年度报告.pdf")).toBe("年度报告.pdf");
     expect(landed("   ")).toBe("download");
     expect(landed("..")).toBe("download");
+    await session.close();
+  });
+});
+
+describe("BrowserSession 失败截图", () => {
+  it("按时拿到的截图落在 artifacts（0600），返回路径", async () => {
+    const session = await newSession();
+    driverOf().send.mockResolvedValue({ data: Buffer.from("png-bytes").toString("base64") });
+
+    const target = await session.captureFailure();
+
+    expect(target).toMatch(/^.*\/failure-\d+\.png$/);
+    expect(await readFile(target!, "utf8")).toBe("png-bytes");
+    expect((await stat(target!)).mode & 0o777).toBe(0o600);
+    expect(driverOf().send).toHaveBeenCalledExactlyOnceWith("Page.captureScreenshot", { format: "png" });
+    await session.close();
+  });
+
+  it("截图的 CDP 调用不返回：3000ms 后按没有截图返回 null、原因进 stderr；之后命令回来了也不落文件", async () => {
+    vi.useFakeTimers();
+    const session = await newSession();
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let deliver: ((value: { data: string }) => void) | undefined;
+    driverOf().send.mockImplementation(() => new Promise((resolve) => {
+      deliver = resolve;
+    }));
+    const pending = session.captureFailure();
+    const settled = vi.fn();
+    void pending.then(settled, settled);
+
+    await vi.advanceTimersByTimeAsync(SCREENSHOT_TIMEOUT_MS - 1);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toBeNull();
+    expect(errorLog).toHaveBeenCalledOnce();
+    expect(errorLog.mock.calls[0]?.[0]).toContain("截图 3000ms 内没有返回");
+
+    deliver?.({ data: Buffer.from("too late").toString("base64") });
+    await Promise.resolve();
+    expect((await readdir(session.artifactsDir)).filter((name) => name.startsWith("failure-"))).toEqual([]);
+
+    // 同一个会话之后的截图照常可用
+    driverOf().send.mockResolvedValue({ data: Buffer.from("next").toString("base64") });
+    await expect(session.captureFailure()).resolves.toMatch(/failure-\d+\.png$/);
+    vi.useRealTimers();
+    await session.close();
+  });
+
+  it("动作瞬间失败、截图挂住：请求带着原来的错误在截止时间内返回，screenshotPath 为空，会话不再被占住", async () => {
+    vi.useFakeTimers();
+    const session = await newSession();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    driverOf().send.mockImplementation(() => new Promise<never>(() => undefined));
+
+    const pending = session.act({ type: "wait_for", selector: "#x", timeout_ms: 120_001 });
+    const settled = vi.fn();
+    void pending.then(settled, settled);
+    await vi.advanceTimersByTimeAsync(SCREENSHOT_TIMEOUT_MS - 1);
+    expect(settled).not.toHaveBeenCalled();
+    expect(session.isPinned()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).rejects.toMatchObject({
+      code: "E_UNSUPPORTED",
+      message: expect.stringContaining("wait_for.timeout_ms 必须是 0-120000 的毫秒数"),
+      screenshotPath: undefined,
+    });
+    expect(session.isPinned()).toBe(false);
+    expect(session.eventsAfter(0).events.at(-1)).toMatchObject({
+      type: "action.failed",
+      detail: { action: "wait_for", screenshotPath: null },
+    });
+    expect((await readdir(session.artifactsDir)).filter((name) => name.startsWith("failure-"))).toEqual([]);
+    vi.useRealTimers();
     await session.close();
   });
 });

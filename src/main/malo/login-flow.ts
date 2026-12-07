@@ -71,6 +71,7 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
 
   let attempts = 0;
   let waitReason = "timeout";
+  let beforeSubmit: LoginSample | null = null;
   try {
     const fields = await findLoginFields(session, input);
     if (fields.username === "" || fields.password === "") {
@@ -89,11 +90,12 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
       if (fields.submit === "") {
         waitReason = "submit_button_not_found";
       } else {
+        beforeSubmit = await sampleLoginState(session, input);
         await executeAction(session, { type: "click", selector: fields.submit }, 10_000);
       }
     }
     if (waitReason !== "login_fields_not_found" && waitReason !== "submit_button_not_found") {
-      const waited = await waitForLogin(session, input, initialUrl, timeoutMs);
+      const waited = await waitForLogin(session, input, initialUrl, timeoutMs, beforeSubmit);
       attempts = waited.attempts;
       waitReason = waited.reason;
     }
@@ -200,57 +202,105 @@ export async function findLoginFields(
   })()`);
 }
 
+type LoginSample = {
+  url: string;
+  has_password: boolean;
+  success: boolean;
+  error_selector: boolean;
+  /** 页面正文里命中的报错文案，按出现顺序，重复的只留一个 */
+  error_texts: string[];
+  /** 当前文档的身份：导航提交后换了文档，值就变了 */
+  time_origin: number;
+  text: string;
+};
+
+type LoginError = Pick<LoginSample, "error_selector" | "error_texts">;
+
+const ERROR_TEXT_PATTERN =
+  /密码错误|账号或密码|登录失败|验证码错误|请输入验证码|滑动验证|安全验证|Incorrect|Invalid credentials|Wrong password/i;
+
+function loginSampleScript(input: MaloLoginInput): string {
+  return `(() => {
+    const text = (document.body && document.body.innerText ? document.body.innerText : "").slice(0, 4000);
+    const error_texts = [];
+    for (const match of text.matchAll(/${ERROR_TEXT_PATTERN.source}/gi)) {
+      if (!error_texts.includes(match[0])) error_texts.push(match[0]);
+    }
+    return {
+      url: location.href,
+      has_password: !!document.querySelector('input[type="password"]'),
+      success: ${input.success_selector ? `!!document.querySelector(${JSON.stringify(input.success_selector)})` : "false"},
+      error_selector: ${input.error_selector ? `!!document.querySelector(${JSON.stringify(input.error_selector)})` : "false"},
+      error_texts,
+      time_origin: performance.timeOrigin,
+      text
+    };
+  })()`;
+}
+
+async function sampleLoginState(session: SessionInternals, input: MaloLoginInput): Promise<LoginSample | null> {
+  return withTimeout(session.driver.evaluate<LoginSample>(loginSampleScript(input)), 800, "登录状态采样超时")
+    .catch(() => null);
+}
+
+function errorOf(sample: LoginSample): LoginError {
+  return { error_selector: sample.error_selector, error_texts: sample.error_texts };
+}
+
+function hasError(error: LoginError): boolean {
+  return error.error_selector || error.error_texts.length > 0;
+}
+
+function sameError(a: LoginError, b: LoginError): boolean {
+  return (
+    a.error_selector === b.error_selector &&
+    a.error_texts.length === b.error_texts.length &&
+    a.error_texts.every((text, index) => text === b.error_texts[index])
+  );
+}
+
+function successMet(state: LoginSample, input: MaloLoginInput, initialUrl: string): boolean {
+  if (input.success_selector) return state.success;
+  if (input.success_url_contains) return state.url.includes(input.success_url_contains);
+  return (
+    !state.has_password &&
+    (state.url !== initialUrl || /退出登录|退出|sign out|log out|dashboard|我的账号/i.test(state.text))
+  );
+}
+
 export async function waitForLogin(
   session: SessionInternals,
   input: MaloLoginInput,
   initialUrl: string,
   timeoutMs: number,
+  beforeSubmit: LoginSample | null,
 ): Promise<{ attempts: number; reason: string }> {
   const deadline = Date.now() + timeoutMs;
   let attempts = 0;
+  // 上一次看到的报错状态：先以提交前为准（提交前读不到就以第一次采样为准）
+  let lastError = beforeSubmit ? errorOf(beforeSubmit) : null;
   while (Date.now() < deadline) {
     session.assertOpen();
     attempts += 1;
-    const state = await withTimeout(
-      session.driver.evaluate<{
-        url: string;
-        has_password: boolean;
-        success: boolean;
-        error_selector: boolean;
-        error_text: string;
-        text: string;
-      }>(`(() => {
-        const text = (document.body && document.body.innerText ? document.body.innerText : "").slice(0, 4000);
-        return {
-          url: location.href,
-          has_password: !!document.querySelector('input[type="password"]'),
-          success: ${input.success_selector ? `!!document.querySelector(${JSON.stringify(input.success_selector)})` : "false"},
-          error_selector: ${input.error_selector ? `!!document.querySelector(${JSON.stringify(input.error_selector)})` : "false"},
-          error_text: (text.match(/密码错误|账号或密码|登录失败|验证码错误|请输入验证码|滑动验证|安全验证|Incorrect|Invalid credentials|Wrong password/i) || [""])[0],
-          text
-        };
-      })()`),
-      800,
-      "登录状态采样超时",
-    ).catch(() => null);
+    const state = await sampleLoginState(session, input);
     if (state) {
-      if (state.error_selector || state.error_text) {
+      const error = errorOf(state);
+      // 只有这次提交之后才出现的报错才算数：上一次失败留下的文案在导航提交前还在页面上。
+      // 报错跟上一次看到的不一样才是新的；文档换新后同一句还在、登录表单也还在，同样是这次提交的结果
+      const documentReplaced = beforeSubmit !== null && state.time_origin !== beforeSubmit.time_origin;
+      if (
+        hasError(error) &&
+        ((lastError !== null && !sameError(error, lastError)) || (documentReplaced && state.has_password))
+      ) {
         return { attempts, reason: "login_error" };
       }
-      if (input.success_selector) {
-        if (state.success) return { attempts, reason: "success" };
-      } else if (input.success_url_contains) {
-        if (state.url.includes(input.success_url_contains)) return { attempts, reason: "success" };
-      } else if (
-        !state.has_password &&
-        (state.url !== initialUrl || /退出登录|退出|sign out|log out|dashboard|我的账号/i.test(state.text))
-      ) {
-        return { attempts, reason: "success" };
-      }
+      lastError = error;
+      if (successMet(state, input, initialUrl)) return { attempts, reason: "success" };
     }
     await sleep(250);
   }
-  return { attempts, reason: "timeout" };
+  // 等满了还留着报错：分不清是残留的还是这次又报了同一句，按页面上的报错回
+  return { attempts, reason: lastError !== null && hasError(lastError) ? "login_error" : "timeout" };
 }
 
 export function fallbackObservation(session: SessionInternals): MaloLightObservation {

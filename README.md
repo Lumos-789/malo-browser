@@ -652,7 +652,12 @@ tests/python/         # offline tests for the Python client
   a directory or unreadable instead of reporting a false success; `wait_for.timeout_ms`
   is capped at 120000 as the manifest says; `extract`'s `html` and `attributes` modes
   return `[redacted]` for a password field's `value`, as `text` always did (a controlled
-  input writes the typed value back to that attribute).
+  input writes the typed value back to that attribute). 0.4.1 also fixes two long-standing
+  defects: `login` no longer reports `login_error` for an error message left on the page by
+  an earlier attempt (a retry with the right credentials on the same page now succeeds), and
+  a failure screenshot that stalls while the page commits a navigation no longer hangs the
+  request together with its session and lease (3 s deadline; `observe mode=screenshot`
+  then answers 504).
 
 ## License
 

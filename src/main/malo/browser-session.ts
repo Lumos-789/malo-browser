@@ -37,6 +37,7 @@ import { attachPartitionHooks } from "./partition-hooks";
 import { removePartitionDir } from "./profile-store";
 import { NetworkCapture } from "./network-capture";
 import { validateUrl } from "./navigation";
+import { captureScreenshot } from "./screenshot";
 import type { BrowserSessionOptions, WatchInput } from "./session-internals";
 import { snapshotPage, type SnapshotInput } from "./snapshot";
 import { withTimeout } from "./timeouts";
@@ -523,12 +524,16 @@ export class BrowserSession {
     this.stage.close();
   }
 
+  /** 失败证据截图，拿不到就是 null（原因打到 stderr）；截图调用有截止时间，不会把请求挂住。 */
   async captureFailure(): Promise<string | null> {
     try {
+      const png = await captureScreenshot(this.driver);
       const target = path.join(this.artifactsDir, `failure-${Date.now()}.png`);
-      await this.driver.screenshot(target);
+      await mkdir(this.artifactsDir, { recursive: true, mode: 0o700 });
+      await writeFile(target, Buffer.from(png, "base64"), { mode: 0o600 });
       return target;
-    } catch {
+    } catch (error) {
+      console.error(`[malo] session ${this.id} 的失败截图没有拿到：${(error as Error).message}`);
       return null;
     }
   }

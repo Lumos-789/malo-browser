@@ -1,6 +1,7 @@
 import { DemoError } from "../../shared/errors";
 import type { MaloLightObservation, MaloObservation } from "../../shared/malo";
 import type { SessionInternals } from "./session-internals";
+import { captureScreenshot } from "./screenshot";
 
 export async function observePage(
   session: SessionInternals,
@@ -76,18 +77,17 @@ export async function observePage(
     clipRect = measured;
     clip = { ...measured, scale: 1 };
   }
-  const shot = await session.driver.send<{ data: string }>("Page.captureScreenshot", {
-    format: "png",
+  const base64 = await captureScreenshot(session.driver, {
     fromSurface: true,
     ...(clip ? { clip } : {}),
   });
   session.record("observe.screenshot", {
-    bytes: Buffer.byteLength(shot.data, "base64"),
+    bytes: Buffer.byteLength(base64, "base64"),
     clip: clipRect ?? null,
   });
   return {
     ...base,
-    screenshot: { mime_type: "image/png", base64: shot.data },
+    screenshot: { mime_type: "image/png", base64 },
     ...(clipRect ? { screenshot_clip: { selector: clipSelector, ...clipRect } } : {}),
   };
 }

@@ -55,6 +55,8 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/snapshot \
 
 `observe` 返回轻量状态（URL、标题、readyState、viewport、DOM 与可交互元素数量、正文摘要、失败请求与
 控制台错误），`mode=screenshot` 时附 base64 PNG；`clip_selector` 只截指定元素并返回实际裁剪矩形。
+截图调用带 3000 ms 的截止时间：页面正在提交导航时这条 CDP 命令可能一直不返回，超时是 504
+`E_STEP_TIMEOUT`，稍后重试即可。
 
 `snapshot` 是 agent 看页面的主工具，返回可见正文、标题、链接、按钮、输入框、下拉框、表单、表格、
 landmark、可交互元素（带选择器与矩形）、role 组件、iframe、dialog、alert/live region，以及 `truncated`
@@ -80,7 +82,7 @@ landmark、可交互元素（带选择器与矩形）、role 组件、iframe、d
 `assert` 的条件（`visible` / `hidden` / `text` / `value` / `url` / `count`）按 AND 组合，在 `timeout_ms`
 内反复重试。断言没通过是业务判决：HTTP 200，`result.ok` 与 `result.passed` 为 `false`，
 `result.checks` 与 `result.error.details.checks` 带每项 expected / actual，`result.screenshot` 指向
-session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_FAILED`。
+session `artifacts/` 下的失败截图（截图超过截止时间没拿到时没有这个字段），`result.error.code` 为 `E_ASSERTION_FAILED`。
 
 `selector` 在 `assert` 里限定 `text` 的查找范围，或作为 `value` / `count` 的目标。对密码框做 `value`
 断言直接返回 400（拿脱敏串比较只会假通过），改用 `visible` 或页面上的登录态断言。
@@ -93,7 +95,8 @@ session `artifacts/` 下的失败截图，`result.error.code` 为 `E_ASSERTION_F
 ## 操作页面
 
 每个动作返回 `{ action, detail, observation, popup? }`：`detail` 是一句话结果，`observation` 是动作后的轻量
-页面状态，`popup` 在这个动作触发了 `window.open` 时出现。动作失败时另在 `artifacts/` 落一张失败截图。
+页面状态，`popup` 在这个动作触发了 `window.open` 时出现。动作失败时另在 `artifacts/` 落一张失败截图；截图
+同样带 3000 ms 的截止时间，没拿到就不带 `screenshotPath`，动作照常带着原错误返回（导航失败的证据截图同理）。
 
 - `click`：按选择器、可见文本或坐标点击；`button`（左 / 中 / 右）、`click_count`（1–3）。
 - `fill`：替换输入框内容并**回读校验**。页面吞掉合成输入时（受控组件常见）依次退到 JS 聚焦重打、原生
@@ -164,8 +167,14 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/login \
   任何一个非法即 400 `E_BAD_REQUEST` 并点名是哪个字段，页面不被碰、不记 `login.started`。
 - 页面自己判定成功时 `reason=success`：给了 `success_selector` 就只看它，给了 `success_url_contains`
   就只看 URL，两者都没给才退回启发式——密码框消失，且 URL 变了或页面出现退出登录等文本（密码框还在、
-  只改了地址不算成功）。
+  只改了地址不算成功）。只把表单藏起来、密码框还留在 DOM 里的单页应用，启发式认不出，这种页面请给
+  `success_selector` 或 `success_url_contains`。
 - 失败判定看 `error_selector` 或页面上的常见错误文案，返回 `reason=login_error` 而不是空转重试。
+  只认这次提交之后才出现的报错：点提交之前先读一次页面作基线，提交前就在页面上的 `error_selector`
+  命中或报错文案（上一次失败留下的、模板里的静态文字）不算数；报错跟上次看到的不同，或者换了文档之后
+  同一句还在且登录表单也还在，才判 `login_error`。所以登录失败后在同一个页面用对的凭据重试能判成功。
+- 分不清新旧的情况等满 `timeout_ms` 再按页面上的报错回 `login_error`：同一个文档里同一句报错原样不动
+  （单页应用重新提交、页面自己不清旧报错），以及换了文档、报错还在、登录表单没了而成功条件一直没出现。
 - 凭据只存在于本次调用内存：不落盘、不进事件、不回显；密码框在快照里 `value` 为空串并标记 `sensitive: true`。
 - 登录态只有指定 `profile` 时才保留。
 
