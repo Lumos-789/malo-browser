@@ -53,8 +53,8 @@ npm run build
   技能 `skills/malo-browser/SKILL.md`（安装 / 配置 / 排障型，不复制产品逻辑），
   图标 `assets/malo-browser/icon.png`（512x512）。本仓库根目录自带市场清单
   `marketplace.json`，直接把仓库当插件市场添加即可：
-  插件市场 → 添加插件市场 → 填 `Lumos-789/malo-browser` → 安装 `malo-browser`；
-  命令行等价写法 `zcode plugins install malo-browser@malo-browser -s user`。
+  插件市场 → 添加插件市场 → 拖入本仓库目录（或选择目录）→ 安装 `malo-browser`；
+  命令行等价写法 `zcode plugins marketplace add Lumos-789/malo-browser && zcode plugins install malo-browser@malo-browser -s user`。
 - DSH bundle：`package.json` 声明 `dsh.bundle`（patch 指向仓根 `cordis.patch.yml`），
   `index.js` 用 `bundledSkillDir` 挂载 `skills/`。`engines.dsh` 与
   `@deepseek-ai/*` peerDependencies 也在 `package.json`；peer 声明为 optional，

@@ -62,8 +62,9 @@ source.
   troubleshoot; it does not reimplement the product), icon
   `assets/malo-browser/icon.png` (512x512). The repository root carries its own
   marketplace catalog `marketplace.json`, so add the repo itself as a plugin marketplace:
-  Plugin Marketplace → Add Plugin Marketplace → `Lumos-789/malo-browser` → install
-  `malo-browser`; command-line equivalent `zcode plugins install malo-browser@malo-browser -s user`.
+  Plugin Marketplace → Add marketplace → drag this repo in (or choose its directory) →
+  install `malo-browser`; command-line equivalent
+  `zcode plugins marketplace add Lumos-789/malo-browser && zcode plugins install malo-browser@malo-browser -s user`.
 - DSH bundle: `package.json` declares `dsh.bundle` (patch -> repo-root
   `cordis.patch.yml`) and `index.js` mounts `skills/` through `bundledSkillDir`.
   `engines.dsh` and the optional `@deepseek-ai/*` peerDependencies are in
