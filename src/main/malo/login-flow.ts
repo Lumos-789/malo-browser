@@ -251,11 +251,11 @@ function hasError(error: LoginError): boolean {
   return error.error_selector || error.error_texts.length > 0;
 }
 
-function sameError(a: LoginError, b: LoginError): boolean {
+/** 这次采样相对上一次新出现的报错：残留的那几句消失不算，只有基线里没有的文案或 error_selector 新命中才算 */
+function isNewError(error: LoginError, baseline: LoginError): boolean {
   return (
-    a.error_selector === b.error_selector &&
-    a.error_texts.length === b.error_texts.length &&
-    a.error_texts.every((text, index) => text === b.error_texts[index])
+    error.error_texts.some((text) => !baseline.error_texts.includes(text)) ||
+    (error.error_selector && !baseline.error_selector)
   );
 }
 
@@ -285,12 +285,11 @@ export async function waitForLogin(
     const state = await sampleLoginState(session, input);
     if (state) {
       const error = errorOf(state);
-      // 只有这次提交之后才出现的报错才算数：上一次失败留下的文案在导航提交前还在页面上。
-      // 报错跟上一次看到的不一样才是新的；文档换新后同一句还在、登录表单也还在，同样是这次提交的结果
+      // 文档换新后同一句还在、登录表单也还在，说明是这次提交重新渲染出的报错
       const documentReplaced = beforeSubmit !== null && state.time_origin !== beforeSubmit.time_origin;
       if (
         hasError(error) &&
-        ((lastError !== null && !sameError(error, lastError)) || (documentReplaced && state.has_password))
+        ((lastError !== null && isNewError(error, lastError)) || (documentReplaced && state.has_password))
       ) {
         return { attempts, reason: "login_error" };
       }

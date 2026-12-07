@@ -546,6 +546,34 @@ describe("login：报错判定只认这次提交之后出现的", () => {
     });
   });
 
+  it("残留报错与模板静态文案同页并存：重试后残留那句消失、只剩静态文案，不算报错变了", async () => {
+    const stalePlusStatic: Partial<Sample> = {
+      url: LOGIN_URL,
+      has_password: true,
+      error_texts: [INVALID, "Incorrect"],
+    };
+    const staticOnly: Partial<Sample> = { ...stalePlusStatic, error_texts: ["Incorrect"] };
+    const { session } = fakeSession({
+      before: stalePlusStatic,
+      after: [staticOnly, { ...successPage, error_texts: ["Incorrect"] }],
+    });
+
+    const result = await settle(runLogin(session, credentials));
+
+    expect(result).toMatchObject({ ok: true, reason: "success", final_url: SUCCESS_URL, attempts: 2 });
+  });
+
+  it("残留报错与模板静态文案并存、提交后直接渲染出成功页：成功页那一句基线里也有，判成功", async () => {
+    const { session } = fakeSession({
+      before: { url: LOGIN_URL, has_password: true, error_texts: [INVALID, "Incorrect"] },
+      after: [{ ...successPage, error_texts: ["Incorrect"] }],
+    });
+
+    const result = await settle(runLogin(session, credentials));
+
+    expect(result).toMatchObject({ ok: true, reason: "success", final_url: SUCCESS_URL, attempts: 1 });
+  });
+
   it("输入会清掉页面上的报错：提交后同一句再出现，算这次的报错", async () => {
     const { session } = fakeSession({
       // 两次 fill 都做完才读基线（actionsSoFar 为 2）：这时报错已经被输入清掉了
