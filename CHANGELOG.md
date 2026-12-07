@@ -109,11 +109,11 @@
   的 0.4.1 说明写明 `html` / `attributes` 两个模式的脱敏。
 
 - **补记 0.4.0。**v0.4.0 的最后一个提交（仓库根目录带市场清单）没有进当时的条目：仓库根目录新增
-  `marketplace.json`，本仓库可以直接当 ZCode 插件市场添加（添加插件市场时填 `Lumos-789/malo-browser`；命令行
-  `zcode plugins install malo-browser@malo-browser -s user`），ZCode 的安装来源从 `malo-browser@dev-oss-projects`
-  改为它；DSH 用 Release 附带的预构建安装包 `malo-browser-<版本>-dsh.tgz`。
+  `marketplace.json`，本仓库可以直接当 ZCode 插件市场添加（添加插件市场时拖入本仓库目录；命令行先
+  `zcode plugins marketplace add Lumos-789/malo-browser`、再 `zcode plugins install malo-browser@malo-browser -s user`），
+  ZCode 的安装来源从 `malo-browser@dev-oss-projects` 改为它；DSH 用 Release 附带的预构建安装包 `malo-browser-<版本>-dsh.tgz`。
 
-验证：typecheck、524 条 vitest 用例、29 条 Python 客户端离线用例（Python 3.9 与 3.14 各一遍）、隔离 daemon 的
+验证：typecheck、526 条 vitest 用例、29 条 Python 客户端离线用例（Python 3.9 与 3.14 各一遍）、隔离 daemon 的
 端到端探针（隐藏会话，覆盖上述每一项；登录段与上传段按 `scripts/malo-smoke.mjs` 复刻）全绿。第二批另有：
 record 模式在临时克隆里对非 fixture 页（带与不带 `--plain`）仍以退出码 2 结束、报错与失败证据点名原因与出路，
 对内置 fixture 页的录制结果不变；两份 README 的控制 API 代码块原样执行，每条都是 200 且输出目录生成录像与
@@ -132,8 +132,8 @@ record 模式在临时克隆里对非 fixture 页（带与不带 `--plain`）仍
 工具调用、没有心跳线程的 330 秒命令没有触发回收；不带开关的租约在持有进程退出后数秒内（实测 1 秒）以
 `holder-exited` 回收。
 
-复测后的返工（`login` 的报错判定与失败截图的截止时间）另有：登录流程用例由 11 条补到 28 条，截图截止时间 9 条，
-vitest 共 524 条；把实现逐个改坏时对应用例变红（登录：整体回退与 4 种局部改坏；截图：3 种）。隔离隐藏 daemon 加
+复测后的返工（`login` 的报错判定与失败截图的截止时间）另有：登录流程用例由 11 条补到 30 条，截图截止时间 9 条，
+vitest 共 526 条；把实现逐个改坏时对应用例变红（登录：整体回退与 4 种局部改坏；截图：3 种）。隔离隐藏 daemon 加
 探针站点上，同页重试的三个变体（不带选择器、`success_selector`、`success_url_contains`）修复前 3/3 误判为
 `login_error`、修复后两轮 6/6 判成功，错误凭据照旧是 `login_error`；页面模板里一句命中报错正则的静态文案，
 修复前登录成功也被判失败、修复后判成功。挂死的请求：`run_steps` 修复前 3/3 挂到客户端 12 秒超时，修复后 6/6
