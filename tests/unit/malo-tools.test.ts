@@ -368,6 +368,41 @@ describe("malo-browser tool manifest", () => {
       code: "E_BAD_REQUEST",
     });
     await expect(invokeMaloTool("teleport", {}, fakeSession())).rejects.toBeInstanceOf(DemoError);
+    // 强制 additionalProperties: false —— 拼错字段名不再静默吞掉
+    await expect(
+      invokeMaloTool("navigate", { url: "https://example.com", timeoutMs: 5000 }, fakeSession()),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("未知参数：timeoutMs"),
+    });
+    await expect(
+      invokeMaloTool("click", { selector: "#go", bogus: 1 }, fakeSession()),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("未知参数：bogus"),
+    });
+    await expect(
+      invokeMaloTool("wait_for", { human: true }, fakeSession()),
+    ).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("selector 或 text"),
+    });
+    // 非布尔参数拒绝（不再把 "false" 静默当成 true）
+    await expect(
+      invokeMaloTool("extract", { selector: "#x", all: "false" }, fakeSession()),
+    ).rejects.toMatchObject({ code: "E_BAD_REQUEST", message: expect.stringContaining("all 必须是布尔值") });
+    await expect(
+      invokeMaloTool("watch", { show: "false" }, fakeSession()),
+    ).rejects.toMatchObject({ code: "E_BAD_REQUEST", message: expect.stringContaining("show 必须是布尔值") });
+    await expect(
+      invokeMaloTool("run_steps", { steps: [{ type: "click", selector: "#a" }], stop_on_failure: "false" }, fakeSession()),
+    ).rejects.toMatchObject({ code: "E_BAD_REQUEST", message: expect.stringContaining("stop_on_failure 必须是布尔值") });
+    await expect(
+      invokeMaloTool("close", { force: true }, fakeSession()),
+    ).rejects.toMatchObject({ code: "E_BAD_REQUEST", message: expect.stringContaining("未知参数：force") });
+    await expect(
+      invokeMaloTool("press", { key: "Enter", frame: 0 }, fakeSession()),
+    ).rejects.toMatchObject({ code: "E_BAD_REQUEST", message: expect.stringContaining("不接受 frame") });
     expect(MALO_TOOLS.length).toBeGreaterThanOrEqual(16);
   });
 

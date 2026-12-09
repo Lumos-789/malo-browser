@@ -1,5 +1,6 @@
 import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DemoError } from "../../src/shared/errors";
 import { executeAction } from "../../src/main/malo/actions/run-action";
 import { runLogin } from "../../src/main/malo/login-flow";
 import type { SessionInternals } from "../../src/main/malo/session-internals";
@@ -365,6 +366,18 @@ describe("login：只剩密码模式", () => {
 
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(pending).resolves.toMatchObject({ ok: false, reason: "timeout" });
+  });
+
+  it("会话在登录动作期间被关闭时直接抛 E_SESSION_NOT_FOUND，不吞成 ok=false", async () => {
+    const { session, record } = fakeSession({});
+    vi.mocked(executeAction).mockRejectedValueOnce(
+      new DemoError("E_SESSION_NOT_FOUND", "session 在操作进行中被关闭：s1"),
+    );
+
+    await expect(runLogin(session, credentials)).rejects.toMatchObject({
+      code: "E_SESSION_NOT_FOUND",
+    });
+    expect(record.mock.calls.map(([type]) => type)).toEqual(["login.started"]);
   });
 
   it("页面上找不到登录字段：不输入任何东西，reason 如实回报", async () => {

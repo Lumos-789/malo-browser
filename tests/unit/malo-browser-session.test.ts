@@ -185,6 +185,30 @@ describe("BrowserSession 进行中保护", () => {
       code: "E_SESSION_NOT_FOUND",
     });
   });
+
+  it("observe / snapshot / extract 也受 running() 保护：进行中不算空闲，关会话立刻 404", async () => {
+    for (const run of [
+      (s: BrowserSession) => s.observe("light"),
+      (s: BrowserSession) => s.snapshot(),
+      (s: BrowserSession) => s.extract({ selector: "#x" }),
+    ]) {
+      const session = await newSession();
+      driverOf().evaluate.mockImplementationOnce(() => new Promise<never>(() => undefined));
+      const pending = run(session);
+      const settled = vi.fn();
+      void pending.then(settled, settled);
+      await vi.waitFor(() => expect(driverOf().evaluate).toHaveBeenCalled());
+      expect(session.isPinned()).toBe(true);
+
+      await session.close();
+      await vi.waitFor(() => expect(settled).toHaveBeenCalled());
+      await expect(pending).rejects.toMatchObject({
+        code: "E_SESSION_NOT_FOUND",
+        message: expect.stringContaining("操作进行中被关闭"),
+      });
+      expect(session.isPinned()).toBe(false);
+    }
+  });
 });
 
 describe("BrowserSession 会话摘要与等待条件", () => {

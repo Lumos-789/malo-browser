@@ -188,6 +188,16 @@ describe("profile store lifecycle helpers", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("recordUse can record profile metadata without holding an active session reference", async () => {
+    const { store } = await tempStore();
+    const recorded = await store.recordUse("imported", { registerActive: false, countSession: false });
+    expect(recorded.name).toBe("imported");
+    expect(recorded.sessions).toBe(0);
+    expect(recorded.active_sessions).toBe(0);
+    expect(store.activeCount("imported")).toBe(0);
+    expect(store.inUseCount("imported")).toBe(0);
+  });
+
   it("keeps room for 256 profiles", async () => {
     const { store } = await tempStore();
     for (let index = 0; index < 256; index += 1) {

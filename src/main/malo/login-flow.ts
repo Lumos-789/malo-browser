@@ -1,4 +1,4 @@
-import { DemoError } from "../../shared/errors";
+import { DemoError, isDemoError } from "../../shared/errors";
 import type { MaloLightObservation, MaloLoginInput, MaloLoginResult } from "../../shared/malo";
 import { sleep } from "../tools";
 import { executeAction } from "./actions/run-action";
@@ -100,6 +100,7 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
       waitReason = waited.reason;
     }
   } catch (error) {
+    if (isDemoError(error) && error.code === "E_SESSION_NOT_FOUND") throw error;
     waitReason = error instanceof Error ? error.message : String(error);
     session.record("login.action_error", { reason: waitReason });
   }

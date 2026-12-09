@@ -36,6 +36,7 @@ class FakeDaemon:
         self.leases: dict[str, dict] = {}
         self.lease_requests: list[dict] = []
         self.heartbeats: list[str] = []
+        self.session_requests: list[dict] = []
         self.tool_calls: list[tuple[str, dict]] = []
         self.state_leases: list[dict] = []
         self.requests: list[tuple[str, str]] = []
@@ -112,6 +113,8 @@ class FakeDaemon:
                 if self.path == "/v1/sessions":
                     if not self._authorized(LEASE_TOKEN):
                         return
+                    with outer.log_lock:
+                        outer.session_requests.append(body)
                     return self._send(201, {"session_id": "session-1", "session_token": SESSION_TOKEN})
                 if self.path.endswith("/heartbeat"):
                     if not self._authorized(BROKER_TOKEN):
@@ -265,16 +268,28 @@ class LeaseTests(ClientCase):
             finally:
                 first.release()
 
-    def test_open_session_still_sends_the_pid(self):
-        lease, _session = malo.open_session("agent-under-test", "https://example.invalid/",
-                                            broker_file=self.broker_file)
+    def test_open_session_still_sends_the_pid_and_forwards_session_options(self):
+        lease, _session = malo.open_session(
+            "agent-under-test", "https://example.invalid/",
+            broker_file=self.broker_file, popup="adopt",
+            permissions=["clipboard-read"], track_holder=False)
+        try:
+            self.assertNotIn("holder_pid", self.daemon.lease_requests[-1])
+            self.assertEqual(self.daemon.session_requests[-1]["popup"], "adopt")
+            self.assertEqual(self.daemon.session_requests[-1]["permissions"], ["clipboard-read"])
+        finally:
+            lease.release()
+        # 默认仍带 holder_pid
+        lease2, _session2 = malo.open_session("agent-under-test", "https://example.invalid/",
+                                              broker_file=self.broker_file)
         try:
             self.assertEqual(self.daemon.lease_requests[-1]["holder_pid"], os.getpid())
         finally:
-            lease.release()
+            lease2.release()
 
     def test_a_failed_heartbeat_stops_renewing_and_explains_the_next_call(self):
         lease = self.acquire()
+        session = lease.new_session("existing")
         self.daemon.leases.clear()  # daemon 侧把租约回收了
         deadline = time.time() + 3
         while time.time() < deadline and lease.heartbeat_error is None:
@@ -282,6 +297,10 @@ class LeaseTests(ClientCase):
         self.assertIsNotNone(lease.heartbeat_error)
         with self.assertRaisesRegex(malo.MaloError, "租约 .* 已失效"):
             lease.new_session("x")
+        with self.assertRaisesRegex(malo.MaloError, "租约 .* 已失效"):
+            session.call("snapshot")
+        # 收尾 close() 遇到心跳失败应兜住不抛异常（不掩盖主流程）
+        session.close()
         lease.release()  # 幂等，且不抛
 
     def test_capability_check_failure_releases_the_lease(self):
@@ -331,12 +350,23 @@ class TransportTests(ClientCase):
         self.assertEqual(malo._default_call_timeout("login", {}), 60)
         self.assertEqual(malo._default_call_timeout("login", {"mode": "watch"}), 60)
         self.assertEqual(malo._default_call_timeout("login", {"timeout_ms": 600_000}), 630)
+        self.assertEqual(malo._default_call_timeout("navigate", {"timeout_ms": 120_000, "settle_ms": 15_000}), 165)
+        self.assertEqual(malo._default_call_timeout("wait_for", {"timeout_ms": 120_000}), 150)
+        self.assertEqual(malo._default_call_timeout("assert", {"timeout_ms": 120_000}), 150)
+        self.assertEqual(malo._default_call_timeout("sleep", {"ms": 120_000}), 150)
         self.assertEqual(
             malo._default_call_timeout("run_steps", {"steps": [
                 {"type": "click"}, {"type": "sleep", "ms": 2000},
-                {"type": "wait_for", "timeout_ms": 3000}, {"type": "assert"}]}),
-            15 + 2 + 3 + 5 + 30)
+                {"type": "wait_for", "timeout_ms": 3000}, {"type": "assert"},
+                {"type": "navigate", "timeout_ms": 40_000, "settle_ms": 5_000}]}),
+            15 + 2 + 3 + 5 + 45 + 30)
         self.assertEqual(malo._default_call_timeout("snapshot", {}), 120)
+        # 非法类型 / None / inf / nan 不会在客户端抛 TypeError/ValueError，回退默认值交给服务端报 400
+        self.assertEqual(malo._default_call_timeout("navigate", {"timeout_ms": None, "settle_ms": "bad"}), 120)
+        self.assertEqual(malo._default_call_timeout("wait_for", {"timeout_ms": float("inf")}), 120)
+        self.assertEqual(malo._default_call_timeout("sleep", {"ms": float("nan")}), 120)
+        self.assertEqual(malo._default_call_timeout("run_steps", {"steps": 123}), 120)
+        self.assertEqual(malo._default_call_timeout("login", {"timeout_ms": True}), 60)
 
 
 class DaemonStartupTests(ClientCase):
@@ -451,6 +481,35 @@ class DaemonStartupTests(ClientCase):
         self.assertIn(str(tmp), str(caught.exception))
         # 不许说成依赖装坏了——那会把人引到插件目录里 npm install
         self.assertNotIn("没装好", str(caught.exception))
+
+    def test_malo_repo_env_lets_a_plugin_copy_spawn_from_an_external_checkout(self):
+        plugin_copy = Path(self.tmp.name) / "plugin-copy"
+        plugin_copy.mkdir()
+        repo = self.fake_repo()
+        electron = self.install_electron_package(repo)
+        fake_bin = self.download_electron_binary(electron)
+        (repo / "out" / "main").mkdir(parents=True)
+        (repo / "out" / "main" / "index.js").write_text("")
+        captured = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = dict(kwargs)
+
+        with mock.patch.object(malo, "MALO_REPO", plugin_copy), \
+                mock.patch.dict(os.environ, {"MALO_REPO": str(repo)}), \
+                mock.patch.object(malo.subprocess, "Popen", side_effect=fake_popen):
+            REAL_SPAWN(plugin_copy / "broker.json", plugin_copy / "daemon.log")
+        self.assertEqual(Path(captured["cmd"][0]).resolve(), fake_bin.resolve())
+        self.assertEqual(captured["kwargs"]["cwd"], repo.resolve())
+
+        # MALO_REPO 指到无效目录时明确报 MALO_REPO 错误，不误报成插件副本
+        missing = Path(self.tmp.name) / "not-a-repo"
+        missing.mkdir()
+        with mock.patch.object(malo, "MALO_REPO", plugin_copy), \
+                mock.patch.dict(os.environ, {"MALO_REPO": str(missing)}):
+            with self.assertRaisesRegex(malo.MaloError, "MALO_REPO 指向的目录没有 package.json"):
+                REAL_SPAWN(plugin_copy / "broker.json", plugin_copy / "daemon.log")
 
     def test_a_plugin_copy_fails_before_logging_a_spawn(self):
         tmp = Path(self.tmp.name)

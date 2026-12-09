@@ -879,7 +879,7 @@ async function runSmoke(brokerFile) {
   });
   assert(
     removedHuman.status === 400 &&
-      removedHuman.json?.error?.code === "E_UNSUPPORTED" &&
+      removedHuman.json?.error?.code === "E_BAD_REQUEST" &&
       removedHuman.text.includes("selector 或 text"),
     `wait_for 的 human 条件已删除，应 400：${removedHuman.status} ${removedHuman.text}`,
   );

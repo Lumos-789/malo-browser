@@ -4,9 +4,21 @@ import path from "node:path";
 import { session as electronSession } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserSession } from "../../src/main/malo/browser-session";
+import { importLoginState } from "../../src/main/malo/login-import";
 import { ProfileStore, profilePartition } from "../../src/main/malo/profile-store";
 import { SessionBudget } from "../../src/main/malo/session-budget";
 import { SessionManager } from "../../src/main/malo/session-manager";
+
+vi.mock("../../src/main/malo/login-import", () => ({
+  importLoginState: vi.fn(async () => ({
+    source: "http://127.0.0.1:9223",
+    cookies_total: 4,
+    cookies_matched: 2,
+    cookies_written: 2,
+    cookies_failed: 0,
+    failed: [],
+  })),
+}));
 
 vi.mock("electron", () => ({
   session: {
@@ -256,6 +268,101 @@ describe("clearProfile 与并发 create 的互斥", () => {
     expect(profiles.activeCount("beta")).toBe(1);
 
     await expect(manager.pruneProfiles(-1, false)).rejects.toMatchObject({ code: "E_BAD_REQUEST" });
+  });
+
+  it("importProfileLogin 不占用活跃计数，导入后可立即 clear / prune，且与 clear 互斥", async () => {
+    const { manager, profiles } = await harness();
+    const imported = await manager.importProfileLogin("work", {
+      cdp_url: "http://127.0.0.1:9223",
+      domains: ["example.com"],
+    });
+    expect(imported).toMatchObject({ profile: "work", created: true, cookies_written: 2 });
+    expect(profiles.activeCount("work")).toBe(0);
+    expect(profiles.inUseCount("work")).toBe(0);
+    expect((await profiles.list()).find((item) => item.name === "work")?.sessions).toBe(0);
+    // 不被虚假活跃引用锁死：可以立即清理
+    await expect(manager.clearProfile("work")).resolves.toEqual({ profile: "work", existed: true });
+
+    // 与 clearProfile 并发：import 持有 profile 锁期间 clear 排队，不互相交错
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(importLoginState).mockImplementationOnce(async () => {
+      await gate;
+      return {
+        source: "http://127.0.0.1:9223",
+        cookies_total: 1,
+        cookies_matched: 1,
+        cookies_written: 1,
+        cookies_failed: 0,
+        failed: [],
+      };
+    });
+    const importing = manager.importProfileLogin("work", {
+      cdp_url: "http://127.0.0.1:9223",
+      domains: ["example.com"],
+    });
+    await vi.waitFor(() => expect(importLoginState).toHaveBeenCalledTimes(2));
+    const clearing = manager.clearProfile("work");
+    let clearedDone = false;
+    void clearing.then(() => {
+      clearedDone = true;
+    });
+    await Promise.resolve();
+    expect(clearedDone).toBe(false);
+    release();
+    await importing;
+    await expect(clearing).resolves.toEqual({ profile: "work", existed: true });
+  });
+
+  it("importProfileLogin 触及 profile 上限时在写 cookie 之前拒绝，且并发 prune 不会删掉刚导入的 profile", async () => {
+    // 容量已满时先拒绝，不调用 importLoginState 留下孤儿分区
+    const { dir, partitionsDir } = await harness();
+    const cappedStore = new ProfileStore(path.join(dir, "capped.json"), 1);
+    await cappedStore.load();
+    await cappedStore.recordUse("taken", { registerActive: false, countSession: false });
+    const cappedManager = new SessionManager({
+      leaseId: "lease-capped",
+      rootDir: path.join(dir, "sessions-capped"),
+      maxSessions: 4,
+      profiles: cappedStore,
+      partitionsDir,
+    });
+    vi.mocked(importLoginState).mockClear();
+    await expect(
+      cappedManager.importProfileLogin("second", { cdp_url: "http://127.0.0.1:9223", domains: ["example.com"] }),
+    ).rejects.toMatchObject({ code: "E_RESOURCE_LIMIT" });
+    expect(importLoginState).not.toHaveBeenCalled();
+
+    // 并发 import + prune：老 profile 刚被导入刷新了 last_used_at，排队的 prune 拿锁后复核发现不再闲置，跳过删除
+    const { manager, profiles } = await harness("alpha");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(importLoginState).mockImplementationOnce(async () => {
+      await gate;
+      return {
+        source: "http://127.0.0.1:9223",
+        cookies_total: 2,
+        cookies_matched: 2,
+        cookies_written: 2,
+        cookies_failed: 0,
+        failed: [],
+      };
+    });
+    const importing = manager.importProfileLogin("alpha", {
+      cdp_url: "http://127.0.0.1:9223",
+      domains: ["example.com"],
+    });
+    await vi.waitFor(() => expect(importLoginState).toHaveBeenCalledOnce());
+    const pruning = manager.pruneProfiles(14, true);
+    release();
+    await importing;
+    const pruned = await pruning;
+    expect(pruned.removed).toEqual([]);
+    expect(await profiles.exists("alpha")).toBe(true);
   });
 });
 

@@ -178,32 +178,34 @@ export class SessionManager {
 
   async clearProfile(rawName: string): Promise<{ profile: string; existed: boolean }> {
     const name = validateProfileName(rawName);
-    return this.options.profiles.withProfileLock(name, async () => {
-      const inUse = this.options.profiles.inUseCount(name);
-      if (inUse > 0) {
+    return this.options.profiles.withProfileLock(name, () => this.clearProfileUnlocked(name));
+  }
+
+  private async clearProfileUnlocked(name: string): Promise<{ profile: string; existed: boolean }> {
+    const inUse = this.options.profiles.inUseCount(name);
+    if (inUse > 0) {
+      throw new DemoError(
+        "E_PROFILE_LOCKED",
+        `profile ${name} 仍有 ${inUse} 个 session 在使用，先关闭这些 session 再清理`,
+      );
+    }
+    const partitionSession = electronSession.fromPartition(profilePartition(name));
+    await partitionSession.clearStorageData();
+    await partitionSession.clearCache();
+    if (this.options.partitionsDir !== undefined) {
+      try {
+        await removePartitionDir(this.options.partitionsDir, profilePartition(name));
+      } catch (error) {
+        // 目录没删掉就不删登记：否则留下一个有登录态数据、却没人认领的孤儿分区
         throw new DemoError(
-          "E_PROFILE_LOCKED",
-          `profile ${name} 仍有 ${inUse} 个 session 在使用，先关闭这些 session 再清理`,
+          "E_PROFILE_CLEAR_FAILED",
+          `profile ${name} 的分区目录没有删干净：${(error as Error).message}`,
+          { details: { profile: name } },
         );
       }
-      const partitionSession = electronSession.fromPartition(profilePartition(name));
-      await partitionSession.clearStorageData();
-      await partitionSession.clearCache();
-      if (this.options.partitionsDir !== undefined) {
-        try {
-          await removePartitionDir(this.options.partitionsDir, profilePartition(name));
-        } catch (error) {
-          // 目录没删掉就不删登记：否则留下一个有登录态数据、却没人认领的孤儿分区
-          throw new DemoError(
-            "E_PROFILE_CLEAR_FAILED",
-            `profile ${name} 的分区目录没有删干净：${(error as Error).message}`,
-            { details: { profile: name } },
-          );
-        }
-      }
-      const existed = await this.options.profiles.remove(name);
-      return { profile: name, existed };
-    });
+    }
+    const existed = await this.options.profiles.remove(name);
+    return { profile: name, existed };
   }
 
   /** 找出（并可选地删掉）长期没用且没人在用的 profile。默认只预览，apply=true 才真删。 */
@@ -211,13 +213,21 @@ export class SessionManager {
     if (!Number.isFinite(minIdleDays) || minIdleDays < 0) {
       throw new DemoError("E_BAD_REQUEST", "min_idle_days 必须是非负数");
     }
-    const candidates = this.options.profiles.idleProfiles(minIdleDays);
+    const nowMs = Date.now();
+    const cutoffMs = nowMs - minIdleDays * 86_400_000;
+    const candidates = this.options.profiles.idleProfiles(minIdleDays, nowMs);
     const removed: string[] = [];
     if (apply) {
       for (const name of candidates) {
         try {
-          await this.clearProfile(name);
-          removed.push(name);
+          const deleted = await this.options.profiles.withProfileLock(name, async () => {
+            // 预览和拿锁之间可能刚被导入或使用过，锁内复核闲置时间再删
+            const lastUsed = this.options.profiles.lastUsedAtMs(name);
+            if (lastUsed === undefined || lastUsed > cutoffMs) return false;
+            await this.clearProfileUnlocked(name);
+            return true;
+          });
+          if (deleted) removed.push(name);
         } catch (error) {
           // 预览和执行之间被人占了：跳过它，其余照删
           if (isDemoError(error) && error.code === "E_PROFILE_LOCKED") continue;
@@ -233,11 +243,14 @@ export class SessionManager {
     input: MaloProfileImportInput,
   ): Promise<MaloProfileImportResult> {
     const name = validateProfileName(rawName);
-    const partitionSession = electronSession.fromPartition(profilePartition(name));
-    const result = await importLoginState(partitionSession, input);
-    const created = !(await this.options.profiles.exists(name));
-    await this.options.profiles.touch(name);
-    return { profile: name, created, ...result };
+    return this.options.profiles.withProfileLock(name, async () => {
+      await this.options.profiles.assertCanCreate(name);
+      const partitionSession = electronSession.fromPartition(profilePartition(name));
+      const result = await importLoginState(partitionSession, input);
+      const created = !(await this.options.profiles.exists(name));
+      await this.options.profiles.recordUse(name, { registerActive: false, countSession: false });
+      return { profile: name, created, ...result };
+    });
   }
 
   private async closeSession(session: BrowserSession): Promise<void> {

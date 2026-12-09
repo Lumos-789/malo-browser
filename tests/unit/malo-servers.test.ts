@@ -1193,6 +1193,56 @@ describe("lease server session options", () => {
     expect(watchRoute.status).toBe(200);
     expect(JSON.parse(watchRoute.body).window).toBe("shown");
 
+    // 直连路由与 /tools/* 共享同一校验口径：小尺寸和未知字段同样 400
+    const badWatchWidth = await toolCall("/v1/sessions/session-a/watch", { width: 100 });
+    expect(badWatchWidth.status).toBe(400);
+    expect(JSON.parse(badWatchWidth.body).error.code).toBe("E_BAD_REQUEST");
+
+    const unknownWatchKey = await toolCall("/v1/sessions/session-a/watch", { show: true, bogus: 1 });
+    expect(unknownWatchKey.status).toBe(400);
+    expect(JSON.parse(unknownWatchKey.body).error.message).toContain("未知参数：bogus");
+
+    const unknownProfileKey = await toolCall("/v1/sessions/session-a/tools/profiles", { action: "list", extra: 1 });
+    expect(unknownProfileKey.status).toBe(400);
+    expect(JSON.parse(unknownProfileKey.body).error.message).toContain("未知参数：extra");
+
+    const badApplyPrune = await request(harness.server.port, {
+      method: "POST",
+      path: "/v1/profiles/prune",
+      headers: leaseHeaders(),
+      body: JSON.stringify({ min_idle_days: 7, apply: "true" }),
+    });
+    expect(badApplyPrune.status).toBe(400);
+    expect(JSON.parse(badApplyPrune.body).error.message).toContain("apply 必须是布尔值");
+
+    // 直连 /actions、/observe、/events 也受同一套未知参数校验
+    const badActionUnknown = await toolCall("/v1/sessions/session-a/actions", {
+      action: { type: "click", selector: "#go", bogus: 1 },
+    });
+    expect(badActionUnknown.status).toBe(400);
+    expect(JSON.parse(badActionUnknown.body).error.message).toContain("未知参数：bogus");
+
+    const badActionOuter = await toolCall("/v1/sessions/session-a/actions", {
+      action: { type: "click", selector: "#go" },
+      extra: true,
+    });
+    expect(badActionOuter.status).toBe(400);
+    expect(JSON.parse(badActionOuter.body).error.message).toContain("未知参数：extra");
+
+    const badObserveQuery = await request(harness.server.port, {
+      path: "/v1/sessions/session-a/observe?mode=light&maxChars=500",
+      headers: sessionHeaders(SESSION_A),
+    });
+    expect(badObserveQuery.status).toBe(400);
+    expect(JSON.parse(badObserveQuery.body).error.message).toContain("未知参数：maxChars");
+
+    const badEventsQuery = await request(harness.server.port, {
+      path: "/v1/sessions/session-a/events?bogus=1",
+      headers: sessionHeaders(SESSION_A),
+    });
+    expect(badEventsQuery.status).toBe(400);
+    expect(JSON.parse(badEventsQuery.body).error.message).toContain("未知参数：bogus");
+
     const handoffLogin = await toolCall("/v1/sessions/session-a/tools/login", {
       mode: "watch",
       timeout_ms: 180_000,

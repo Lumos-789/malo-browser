@@ -11,7 +11,7 @@ the scripted web demo tool it grew out of: a Stage (what the audience sees) and 
 Recorder (fixed-spec capture) that split a web demo without forking the browser engine,
 with scene scripts, a Director console and a loopback control API on top.
 
-This is a working prototype (0.4.1): hidden recording, physical CDP input, an overlay,
+This is a working prototype (0.4.2): hidden recording, physical CDP input, an overlay,
 1080p30 output, evidence files, a minimal `.app`, and the
 [agent runtime](#malo-browser-agent-runtime).
 
@@ -24,8 +24,9 @@ This is a working prototype (0.4.1): hidden recording, physical CDP input, an ov
   declared in `package.json`, so a mismatch surfaces during install (yarn fails;
   npm/pnpm print an EBADENGINE warning and fail under `engine-strict`) instead of deep
   inside vite/vitest.
-- ffmpeg and ffprobe on `PATH` (resolved from `PATH` first, then the Homebrew/local
-  fallback directories); missing binaries exit with code 3.
+- ffmpeg and ffprobe on `PATH` — only required for demo recording modes, not for the
+  agent browser runtime (resolved from `PATH` first, then Homebrew/local fallback
+  directories; missing binaries exit with code 3 when recording).
 - macOS for the verified path: window modes and recording are tested there, and hidden
   mode uses the accessory activation policy.
 - Python 3 for the bundled fixture static server (`python3 -m http.server`), the Python
@@ -38,19 +39,20 @@ This is a working prototype (0.4.1): hidden recording, physical CDP input, an ov
 git clone https://github.com/Lumos-789/malo-browser.git
 cd malo-browser
 npm install
-npm run build
+npm run setup
 ```
 
-`npm run build` compiles the main process with tsc and bundles the fixture and the
-director console with vite. `npm run typecheck` type-checks the main and renderer
-projects without emitting, `npm test` runs the vitest unit suite and the offline tests of
-the Python client, and `npm run test:client` runs the client suite alone.
+`npm run setup` downloads the Electron binary (`npx install-electron`) and runs
+`npm run build` (compiling the main process with tsc and bundling the fixture and the
+director console with vite; `npm run build:daemon` compiles only the main process).
+`npm run typecheck` type-checks the main and renderer projects without emitting,
+`npm test` runs the vitest unit suite and the offline tests of the Python client, and
+`npm run test:client` runs the client suite alone.
 
-`npm install` does not download the Electron binary: the `electron` package pinned here has
-no install script, and the binary is only fetched the first time `require('electron')` runs.
-Run `npx install-electron` once before using the Python client, which reads the binary path
-directly. The download comes from the Electron GitHub release; `ELECTRON_MIRROR` points it
-at a mirror.
+`npm install` alone does not download the Electron binary because the `electron` package
+pinned here has no install script (`ELECTRON_MIRROR` points `npx install-electron` at a
+mirror). When importing `clients/python/malo_client.py` from a plugin copy, set
+`MALO_REPO=/path/to/malo-browser` so it can auto-spawn the daemon from your checkout.
 
 ### Plugin packaging
 
@@ -92,7 +94,9 @@ The default recording shows no window, takes no focus and claims no Dock icon on
 
 | Command | What it does |
 |---|---|
+| `npm run setup` | download the Electron binary and run `npm run build` |
 | `npm run build` | main process (tsc), fixture and director (vite) |
+| `npm run build:daemon` | compile only the main process for daemon use |
 | `npm run typecheck` | type-check main + renderer projects, no emit |
 | `npm test` | vitest unit suite + the Python client's offline tests |
 | `npm start` | Director console + Stage; the Stage shows as `inactive` and does not steal focus |

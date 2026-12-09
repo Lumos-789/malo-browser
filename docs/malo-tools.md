@@ -16,7 +16,7 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/snapshot \
   -d '{"max_chars":8000,"max_items":120}'
 ```
 
-成功返回 `{ "tool": "...", "result": ... }`。参数错误、未知工具、选择器找不到返回 400 与
+成功返回 `{ "tool": "...", "result": ... }`。参数错误（包括工具清单未声明的未知字段名）、未知工具、选择器找不到返回 400 与
 `{ "ok": false, "error": { "code", "message", "details" } }`，服务内部异常为 5xx。有一种情况**不是** HTTP 错误：
 
 - 业务判决：`assert` 没通过、`run_steps` 有失败步骤都是 200，判决在 `result.ok`。
@@ -114,8 +114,8 @@ session `artifacts/` 下的失败截图（截图超过截止时间没拿到时�
   同源 iframe 里可以传，跨域 iframe 明确拒绝（主页面碰不到它的文档）。`files` 的每个路径都必须是主机上
   可读的普通文件：不存在、是目录或不可读时返回 400 `E_BAD_REQUEST` 并点名路径与原因，不会放一个空文件上去。
 - `history`：`back` / `forward` / `reload`。
-- `wait_for`：等 `selector`（`state` 为 attached / visible / hidden）或 `text`；`timeout_ms` 为 0–120000 毫秒
-  （默认 10000），超出即 400。
+- `wait_for`：等 `selector`（`state` 为 attached / visible / hidden；`hidden` 下元素不存在即成立，与 `assert` 一致）或 `text`；`timeout_ms` 为 0–120000 毫秒
+  （默认 10000，0 表示即时检查一次），超出即 400。
 - `sleep`：固定等待，0–120 秒。
 
 ### 弹窗
@@ -195,7 +195,7 @@ AUTH=(-H "x-malo-lease-token: $LEASE_TOKEN" -H "x-malo-session-token: $SESSION_T
 
 curl -X POST "$BASE$SESSION/network_capture" "${AUTH[@]}" \
   -d '{"url_prefixes":["https://web-api.example.com/api/v1/action/"]}'
-curl -X POST "$BASE/v1/sessions/$SESSION_ID/navigate" "${AUTH[@]}" -d '{"url":"https://example.com/action/2026-11-05"}'
+curl -X POST "$BASE$SESSION/navigate" "${AUTH[@]}" -d '{"url":"https://example.com/action/2026-11-05"}'
 curl -X POST "$BASE$SESSION/click" "${AUTH[@]}" -d '{"selector":"#tab-theme"}'
 curl -X POST "$BASE$SESSION/responses" "${AUTH[@]}" \
   -d '{"url_prefix":"https://web-api.example.com/api/v1/action/","after":0,"limit":50}'

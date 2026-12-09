@@ -1,7 +1,7 @@
 {
   "name": "malo-browser",
   "productName": "Malo Browser",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Agent browser runtime (a daemon handing out port leases with isolated, profile-backed sessions that agents drive through 27 session tools) and a scripted web demo tool with hidden 1080p30 recording and evidence files",
   "license": "MIT",
@@ -55,7 +55,9 @@
     }
   },
   "scripts": {
+    "setup": "npx install-electron && npm run build",
     "build": "npm run build:main && npm run build:fixture && npm run build:director",
+    "build:daemon": "npm run build:main",
     "build:main": "tsc -p tsconfig.main.json && printf '{\"type\":\"commonjs\"}\\n' > out/package.json",
     "build:fixture": "vite build --config vite.fixture.config.mts",
     "build:director": "vite build --config vite.director.config.mts",

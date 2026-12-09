@@ -4,7 +4,7 @@ import type { PageContext } from "../frames";
 import type { SessionInternals } from "../session-internals";
 import type { ActionHandler } from "./run-action";
 
-/** 每 100ms 在目标页面上下文里求值一次，直到为真或超时。 */
+/** 每 100ms 在目标页面上下文里求值一次，直到为真或超时；至少检查一次（timeout_ms=0 时做即时检查）。 */
 async function waitUntil(
   ctx: PageContext,
   expression: string,
@@ -12,11 +12,12 @@ async function waitUntil(
   describe: () => DemoError,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  for (;;) {
     if (await ctx.evaluate<boolean>(expression)) return;
-    await sleep(100);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw describe();
+    await sleep(Math.min(100, remaining));
   }
-  throw describe();
 }
 
 export const waitFor: ActionHandler<"wait_for"> = async (_session, ctx, action, timeoutMs) => {
@@ -36,12 +37,14 @@ export const waitFor: ActionHandler<"wait_for"> = async (_session, ctx, action, 
     await waitUntil(
       ctx,
       `(() => {
+        const state = ${JSON.stringify(state)};
         const el = document.querySelector(${JSON.stringify(action.selector)});
-        if (!el) return false;
+        if (!el) return state === "hidden";
+        if (state === "attached") return true;
         const style = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         const visible = style.visibility !== "hidden" && style.display !== "none" && rect.width > 0 && rect.height > 0;
-        return ${JSON.stringify(state)} === "attached" ? true : ${JSON.stringify(state)} === "visible" ? visible : !visible;
+        return state === "visible" ? visible : !visible;
       })()`,
       limit,
       () => new DemoError("E_STEP_TIMEOUT", `${limit}ms 内元素未达到 ${state}：${action.selector}${where}`, {

@@ -20,24 +20,30 @@ how to use the runtime correctly. The full contract lives in the repo:
 
 - Node.js on the 22 line >= 22.12, 24.x, or >= 26 (`engines` is
   `^22.12.0 || ^24.0.0 || >=26.0.0`; the 23 and 25 lines are excluded)
-- ffmpeg + ffprobe on PATH (missing → exit code 3)
 - macOS (window modes and recording are verified on macOS; hidden mode uses the accessory activation policy)
-- Python 3 (the bundled fixture static server, and the optional Python client)
+- Python 3 (optional Python client `clients/python/malo_client.py` and the bundled fixture static server)
 - git
+- ffmpeg + ffprobe on PATH — **only needed for the demo recording mode**, not for the agent browser runtime (missing in recording mode → exit code 3)
 
 ## Install (from the GitHub repo)
+
+The installed plugin carries the skill, docs and Python client; the Electron runtime lives in the source repo:
 
 ```bash
 git clone https://github.com/Lumos-789/malo-browser.git
 cd malo-browser
 npm install
-npm run build
+npm run setup        # downloads the Electron binary and builds the runtime
 ```
 
 `npm install` does not download the Electron binary (the pinned `electron` package has no
-install script): run `npx install-electron` once after it, before the Python client is used —
-the client reads the binary path directly. The download comes from the Electron GitHub
-release; `ELECTRON_MIRROR` points it at a mirror.
+install script), so `npm run setup` runs `npx install-electron && npm run build` in one
+step (`ELECTRON_MIRROR` points the download at a mirror; `npm run build:daemon` rebuilds
+only the main process for daemon use).
+
+To let the plugin copy's `clients/python/malo_client.py` auto-spawn the daemon without
+switching import paths, export `MALO_REPO=/path/to/malo-browser` (or import
+`clients/python/malo_client.py` from the cloned repo directly).
 
 Sanity gate: `npm run typecheck && npm test` — all green before anything else (`npm test`
 already runs the Python client suite).
@@ -95,7 +101,10 @@ How to drive a page well:
   clears in place is reported when `timeout_ms` runs out. For a single-page app that only
   hides the form, pass `success_selector` or `success_url_contains`.
 - `assert` returns HTTP 200 with the verdict on `result.ok`; read `result.checks` for
-  expected/actual. `run_steps` batches tools and writes a report.
+  expected/actual. `run_steps` batches tools and writes a report. Unknown tool arguments
+  are rejected with 400 `E_BAD_REQUEST` instead of silently ignored.
+- `wait_for` with `state: "hidden"` succeeds immediately when the element is absent from
+  the DOM (matching `assert`), and `timeout_ms: 0` performs an immediate check.
 - Screenshots — `observe` with `mode: "screenshot"` and the failure screenshots of actions,
   `assert` and `navigate` — have a 3 s deadline, because a capture can stall while the page
   commits a navigation. `observe` then answers 504 `E_STEP_TIMEOUT` (take it again); a failed
@@ -136,23 +145,12 @@ and release leases when done; do not start the shared daemon with
 profile in the daemon. Playwright-style direct CDP work belongs in its own daemon
 (`--data-dir`), started explicitly.
 
-## Demo tool
+## Demo recording mode (optional)
 
-1. Serve the fixture page: `python3 -m http.server 4788 --bind 127.0.0.1 --directory out/fixture`
-2. Hidden 10s recording (no window, no focus steal, no Dock icon):
-   `npx electron . --mode=record --seconds=10 --out=evidence --label=hidden` →
-   `evidence/hidden.mp4` + `hidden.evidence.json`; exit 0 only when self-checks pass.
-3. Visible stage for manual browsing: `npx electron . --mode=stage --window-mode=inactive`
-   (the default window mode is `hidden`, so without the flag no window shows)
-4. Director console + control API: `npm run start:control` (loopback only; token in
-   `<out>/control.json`, 0600)
-5. Full scripted scene: `npx electron . --mode=app --autorun=report-review --scenes=fixtures/scenes`
-
-Scenes are YAML under `fixtures/scenes/`; the contract is `schemas/scene.schema.json`.
-Account login keeps profiles in a 0600 file outside git (default
-`~/.config/malo-browser/accounts.json`, override `MALO_BROWSER_ACCOUNTS`); a scene only names
-`account_id`, the password comes from the profile's `password_env`. Details:
-`docs/accounts.md`.
+The same repo also carries a scripted web demo recorder (Stage + Director + YAML scenes +
+1080p30 hidden recording with evidence files; requires `ffmpeg`/`ffprobe`). For recording
+commands, scene schema (`schemas/scene.schema.json`), control API and outside-git account
+files (`docs/accounts.md`), follow the repo's `README.md`.
 
 ## Configure
 
@@ -160,22 +158,18 @@ Account login keeps profiles in a 0600 file outside git (default
   --session-idle-seconds=300 --max-sessions=16 --max-sessions-total=64
   --artifact-ttl-hours=168 --visible-grace-seconds=1800 --profile-cache-idle-hours=72
   --profile-ttl-days=0 --idle-exit-seconds=1800 --allow-focus --proxy-server --data-dir`.
-  The Python client passes extra flags at cold start via `daemon_args=` or `MALO_DAEMON_ARGS`.
-- Demo: `--url --width --height --out --label --keep-frames
-  --window-mode=hidden|inactive|offscreen|ghost|focused --focus-emulation=false
-  --control-api=true --control-port --headless=true`. Hidden window mode needs focus
-  emulation (on by default) — without it CDP physical clicks are dropped.
-
-A misspelled flag fails fast; `--help` prints the full reference.
+  The Python client passes extra flags at cold start via `daemon_args=` or `MALO_DAEMON_ARGS`,
+  and resolves the source repo via `MALO_REPO` when imported from a plugin copy.
+- A misspelled CLI flag fails fast; `--help` prints the full reference.
 
 ## Exit codes
 
 | code | meaning |
 |---|---|
-| 0 | success, all self-checks passed |
-| 2 | argument error or general failure (selector not found, assertion failed, port busy, scene validation failed) |
-| 3 | ffmpeg/ffprobe missing or failed — install ffmpeg first |
-| 4 | recorder failure (e.g. no frames captured) |
+| 0 | success |
+| 2 | argument error or general failure (daemon startup error, port busy, selector/scene failure) |
+| 3 | ffmpeg/ffprobe missing or failed (demo recording mode only) |
+| 4 | recorder failure (demo recording mode only) |
 
 ## Troubleshoot
 

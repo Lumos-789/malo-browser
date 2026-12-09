@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.2
+
+整体优化轮：修复四处功能正确性缺陷、收口 HTTP 路由与工具参数校验为单一事实源，并降低外部用户安装插件后首次拉起运行时的门槛；工具清单（27 个）、事件名与能力清单不变。
+
+- **修复 `importProfileLogin` 永久锁死 profile 活跃计数并补齐互斥。**此前登录态导入复用 `ProfileStore.touch()`，在写入登记的同时把 `active` 活跃引用计数加 1 却永不释放，导致导入后的 profile 无法被 `clear`（409 `E_PROFILE_LOCKED`）或 `prune`，只能重启 daemon。现拆出 `ProfileStore.recordUse(name, { registerActive, countSession })` 与容量预检 `assertCanCreate`：导入在 `withProfileLock` 锁内先检查 profile 上限（不留下孤儿分区），导入后只更新时间戳、不占活跃计数也不计会话数；`pruneProfiles` 在锁内复核闲置时间，不会误删刚刚完成导入的 profile。
+
+- **修复 `wait_for` 在 `state: "hidden"` 与 `timeout_ms: 0` 下的边界错误。**`wait_for` 等元素隐藏时，元素不在 DOM 中此前会一直轮询直到超时，与 `assert` 的 `hidden` 语义相反；`timeout_ms: 0` 此前直接跳过检查判超时。现 `state: "hidden"` 对不存在的元素立即成立（与 `assert` 一致），`timeout_ms: 0` 执行一次即时检查。
+
+- **`observe` / `snapshot` / `extract` 纳入 `BrowserSession.running()` 生命周期保护，且 `login` 不再吞掉会话关闭异常。**三项读操作进行期间计入 `inflight`（不被空闲回收），会话关闭时立刻以 `E_SESSION_NOT_FOUND` 终止；`login` 在执行动作期间遇到 `E_SESSION_NOT_FOUND` 直接透传，不再伪装成 `ok: false` 的 200 响应。
+
+- **强制执行工具清单的 `additionalProperties: false`，直连路由统一委托给 `invokeMaloTool`。**此前清单声明了 `additionalProperties: false`，但运行时会静默忽略拼错的参数名（如 `timeoutMs`）与非布尔开关（如 `"false"`）；直连路由（`/navigate`、`/observe`、`/actions`、`/events`、`/login`、`/watch`）与 `/tools/*` 各维护一套校验且尺寸边界已漂移。现所有会话工具与直连路由共用 `assertKnownToolArgs` 与 `invokeMaloTool` 单一校验入口（`POST /v1/profiles/prune` 同步收紧 `apply` 为布尔值），未知参数与类型错误统一返回 400 `E_BAD_REQUEST`；已删除的 `wait_for.human`、`login.mode=watch`、`login.focus/keep_visible` 以及整页动作误传 `frame` 保留定向迁移提示。
+
+- **Python 客户端加固与外部安装体验优化。**`MaloSession.call()` 在发请求前先检查 `lease._ensure_usable()`（心跳失败后立即明确报租约失效，`session.close()` 收尾照常兜住不抛）；`_default_call_timeout` 补齐 `navigate` / `wait_for` / `assert` / `sleep` 及 `run_steps` 内的 `navigate`，并对非法类型 / `None` / 非有限数值回退默认值（交给服务端报 400，不在客户端抛 `TypeError`/`ValueError`）；`open_session` 与 `new_session` 透传 `popup` / `permissions` / `track_holder`。客户端新增 `MALO_REPO` 环境变量解析，让市场安装的插件副本也能自动定位并拉起本地已构建的源码仓 daemon。
+
+- **一键准备脚本与技能/文档收口。**`package.json` 新增 `npm run setup`（`npx install-electron && npm run build`）和 `npm run build:daemon`（仅编主进程）；`SKILL.md` 与双语 README 以 Agent 浏览器运行时为主线，明确 `ffmpeg`/`ffprobe` 仅演示录制模式需要，把 Demo 录制模式收成外链段落；清理 `src/` 中两处内部项目注释残留，统一 `docs/malo-tools.md` 示例路由。
+
+验证：typecheck、533 条 vitest 用例（41 文件）、30 条 Python 客户端离线用例（Python 3.14 与系统 Python 3.9 各一遍）、`npm run smoke:malo` 与 `npm run smoke:toolbar`、`public_release_gate`、`simplify_gate`、`plugin_acceptance` 全绿，并经独立子代理交叉审计闭环 6 项发现。
+
 ## 0.4.1
 
 0.4.0 发布后一轮深度审查及其返工的修复：十处缺陷、一处失败说明与一批文档更正，工具清单、事件名与能力清单不变。

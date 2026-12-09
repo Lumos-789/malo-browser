@@ -7,7 +7,7 @@ import type { SessionInternals } from "../session-internals";
 import type { ActionHandler } from "./run-action";
 
 /**
- * fill 落地链（ep014 抖音标题框判例：合成输入可能被受控组件吞掉，流程回执≠值落地）：
+ * fill 落地链（合成输入可能被受控组件吞掉，流程回执≠值落地）：
  * 正路 click+insertText 打完先回读；没落地换 JS 聚焦重打；再不行用原生 value
  * setter + input/change 事件绕过输入管线注入（React/Vue 受控组件的标准通路）。
  * 三层之后值仍不符才报 E_FILL_NOT_LANDED，带实际值证据，绝不报假成功。

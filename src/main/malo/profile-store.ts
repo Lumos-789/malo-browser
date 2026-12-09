@@ -114,20 +114,29 @@ export class ProfileStore {
     return Number.isFinite(parsed) ? parsed : undefined;
   }
 
-  async touch(name: string): Promise<MaloProfile> {
+  /** 在写分区之前确认未触及 profile 数量上限，避免写完 cookie 后登记失败留下孤儿分区。 */
+  async assertCanCreate(name: string): Promise<void> {
     await this.load();
-    const existing = this.data.profiles[name];
-    if (!existing && Object.keys(this.data.profiles).length >= this.maxProfiles) {
+    if (!this.data.profiles[name] && Object.keys(this.data.profiles).length >= this.maxProfiles) {
       throw new DemoError("E_RESOURCE_LIMIT", `profile 数量已达上限 ${this.maxProfiles}`);
     }
+  }
+
+  async recordUse(name: string, options: { registerActive?: boolean; countSession?: boolean } = {}): Promise<MaloProfile> {
+    await this.assertCanCreate(name);
+    const existing = this.data.profiles[name];
     const now = new Date().toISOString();
     const record = existing ?? { created_at: now, last_used_at: now, sessions: 0 };
     record.last_used_at = now;
-    record.sessions += 1;
+    if (options.countSession !== false) record.sessions += 1;
     this.data.profiles[name] = record;
     await this.persist();
-    this.registerActive(name);
+    if (options.registerActive !== false) this.registerActive(name);
     return this.toProfile(name);
+  }
+
+  async touch(name: string): Promise<MaloProfile> {
+    return this.recordUse(name, { registerActive: true, countSession: true });
   }
 
   async remove(name: string): Promise<boolean> {

@@ -1,5 +1,5 @@
 import { DemoError, isDemoError } from "../../shared/errors";
-import { MALO_TOOL_NAMES } from "../../shared/malo-tools";
+import { MALO_TOOLS, MALO_TOOL_NAMES } from "../../shared/malo-tools";
 import {
   SNAPSHOT_LIMITS,
   isSnapshotSection,
@@ -59,8 +59,47 @@ export type MaloToolSession = {
   close(): Promise<void>;
 };
 
+export const MALO_ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "click",
+  "fill",
+  "drag",
+  "upload_file",
+  "press",
+  "type",
+  "hover",
+  "select",
+  "focus",
+  "scroll",
+  "scroll_into_view",
+  "wait_for",
+  "history",
+  "sleep",
+]);
+
+const TOOL_ALLOWED_KEYS = new Map<string, ReadonlySet<string>>(
+  MALO_TOOLS.map((tool) => [tool.name, new Set(Object.keys(tool.input_schema.properties))]),
+);
+
 function bad(message: string): DemoError {
   return new DemoError("E_BAD_REQUEST", message);
+}
+
+/** 强制执行清单里的 additionalProperties: false，避免拼错参数名被静默忽略。 */
+export function assertKnownToolArgs(tool: string, args: Record<string, unknown>): void {
+  const allowed = TOOL_ALLOWED_KEYS.get(tool);
+  if (!allowed) return;
+  const unknown = Object.keys(args).filter((key) => args[key] !== undefined && !allowed.has(key));
+  if (unknown.length === 0) return;
+  throw bad(
+    `${tool} 不接受未知参数：${unknown.join(", ")}（可用参数：${[...allowed].join(", ") || "无"}）`,
+  );
+}
+
+function readBoolean(args: Record<string, unknown>, field: string, fallback: boolean): boolean {
+  const value = args[field];
+  if (value === undefined) return fallback;
+  if (typeof value !== "boolean") throw bad(`${field} 必须是布尔值`);
+  return value;
 }
 
 function readString(args: Record<string, unknown>, field: string, required = true): string | undefined {
@@ -104,11 +143,35 @@ function readInteger(
   return number;
 }
 
+const UNFRAMED_PAGE_TOOLS = new Set(["press", "type", "drag", "history", "sleep"]);
+
 export async function invokeMaloTool(
   tool: string,
   args: Record<string, unknown>,
   session: MaloToolSession,
 ): Promise<{ tool: string; result: unknown }> {
+  // 对已删除的旧参数和整页动作的 frame 误用先给出定向指引，再统一拦截其余未知字段
+  if (tool === "login") {
+    if (args.mode === "watch") {
+      throw bad(
+        "login 不再有 watch 模式：要把页面显示给人、由人自行登录，请调用 watch 工具；登录态落在会话指定的 profile 里",
+      );
+    }
+    if (args.focus !== undefined || args.keep_visible !== undefined) {
+      throw bad("login 不接受 focus / keep_visible：watch 模式已删除，显示页面请用 watch 工具");
+    }
+  }
+  if (tool === "wait_for" && args.human !== undefined) {
+    throw bad("wait_for 不再支持 human 条件：请改用 selector 或 text（显示页面请用 watch 工具）");
+  }
+  if (UNFRAMED_PAGE_TOOLS.has(tool) && (args.frame !== undefined || args.frame_url !== undefined)) {
+    throw bad(
+      `${tool} 作用于整个页面，不接受 frame 参数（键盘输入会落到当前聚焦的元素上，拖拽请用顶层坐标）`,
+    );
+  }
+  if (MALO_TOOL_NAMES.has(tool)) {
+    assertKnownToolArgs(tool, args);
+  }
   let result: unknown;
   switch (tool) {
     case "navigate": {
@@ -160,7 +223,7 @@ export async function invokeMaloTool(
           ? (args.attributes as string[])
           : undefined,
         maxChars: readInteger(args, "max_chars", 4_000, 0, 2_000_000),
-        all: args.all !== false,
+        all: readBoolean(args, "all", true),
         ...readFrameTarget(args),
       });
       break;
@@ -227,27 +290,19 @@ export async function invokeMaloTool(
     }
     case "run_steps": {
       const steps = readSteps(args.steps);
-      result = await runSteps(steps, args.stop_on_failure !== false, session);
+      result = await runSteps(steps, readBoolean(args, "stop_on_failure", true), session);
       break;
     }
     case "watch":
       result = await session.watch({
-        show: args.show !== false,
-        focus: args.focus === true,
+        show: readBoolean(args, "show", true),
+        focus: readBoolean(args, "focus", false),
         width: readOptionalInteger(args, "width", 640, 3840),
         height: readOptionalInteger(args, "height", 480, 2160),
       });
       break;
     case "login": {
       const mode = args.mode ?? "auto";
-      if (mode === "watch") {
-        throw bad(
-          "login 不再有 watch 模式：要把页面显示给人、由人自行登录，请调用 watch 工具；登录态落在会话指定的 profile 里",
-        );
-      }
-      if (args.focus !== undefined || args.keep_visible !== undefined) {
-        throw bad("login 不接受 focus / keep_visible：watch 模式已删除，显示页面请用 watch 工具");
-      }
       if (mode !== "auto" && mode !== "password") {
         throw bad("mode 只能是 auto / password");
       }

@@ -21,6 +21,7 @@ import contextlib
 import fcntl
 import itertools
 import json
+import math
 import os
 import shlex
 import signal
@@ -36,8 +37,17 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-# 仓内自指：clients/python/ 的上上级即仓根（electron 与 out/main 都在这里）。
+# 仓内自指：clients/python/ 的上上级即仓根（electron 与 out/main 都在这里）；
+# 插件副本不带运行时，设置 MALO_REPO 环境变量可指向已构建的源码仓。
 MALO_REPO = Path(__file__).resolve().parent.parent.parent
+
+
+def _resolve_repo() -> Path:
+    """解析源码仓路径：优先环境变量 MALO_REPO，其次默认仓内自指 MALO_REPO。"""
+    override = os.environ.get("MALO_REPO", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return MALO_REPO
 DEFAULT_DATA_DIR = Path.home() / ".malo-browser"
 BROKER_JSON = DEFAULT_DATA_DIR / "broker.json"
 DEFAULT_BROKER_ENDPOINT = "http://127.0.0.1:7410"
@@ -182,9 +192,9 @@ def _version_tuple(version: object) -> tuple[int, ...]:
 
 
 def _repo_version() -> str | None:
-    """本仓的版本；客户端被拷到仓外时读不到，返回 None（不做版本对账）。"""
+    """本仓的版本；客户端被拷到仓外且未设 MALO_REPO 时读不到，返回 None（不做版本对账）。"""
     try:
-        parsed = json.loads((MALO_REPO / "package.json").read_text(encoding="utf-8"))
+        parsed = json.loads((_resolve_repo() / "package.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     version = parsed.get("version")
@@ -237,23 +247,29 @@ def _electron_binary(repo: Path) -> Path:
     return dist / (relative or "electron")
 
 
-def _require_runtime_here() -> None:
+def _require_runtime_here() -> Path:
     """运行时（Electron、构建产物）只在源码仓里；市场装出来的插件副本没有 package.json，带不了运行时。"""
-    if not (MALO_REPO / "package.json").is_file():
+    repo = _resolve_repo()
+    if not (repo / "package.json").is_file():
+        if os.environ.get("MALO_REPO", "").strip():
+            raise MaloError(
+                f"无法拉起 malo daemon——MALO_REPO 指向的目录没有 package.json（{repo}），"
+                "请把它指向已 clone 并构建的 malo-browser 源码仓")
         raise MaloError(
-            f"无法拉起 malo daemon——这里是 malo-browser 的插件副本（{MALO_REPO}），只带技能、文档和客户端，"
-            "不带运行时：按 SKILL.md 的 Install 段 clone 并构建源码仓（npm install && npm run build），"
-            "之后用源码仓里的 clients/python/malo_client.py（它会自动拉起 daemon），或 cd 进源码仓跑 npm run daemon")
+            f"无法拉起 malo daemon——这里是 malo-browser 的插件副本（{repo}），只带技能、文档和客户端，"
+            "不带运行时：按 SKILL.md 的 Install 段 clone 并构建源码仓（npm install && npm run setup），"
+            "然后设置 MALO_REPO=<源码仓路径> 或直接用源码仓里的 clients/python/malo_client.py，或 cd 进源码仓跑 npm run daemon")
+    return repo
 
 
 def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = None,
                   extra_args: list[str] | None = None, started_by: str = "python-client") -> None:
     """后台拉起 daemon（detached，不抢焦点；日志追加到 log_path）。"""
-    _require_runtime_here()
-    electron = _electron_binary(MALO_REPO)
-    entry = MALO_REPO / "out" / "main" / "index.js"
+    repo = _require_runtime_here()
+    electron = _electron_binary(repo)
+    entry = repo / "out" / "main" / "index.js"
     for p, hint in ((electron, f"malo 仓未装依赖（Electron 可执行文件缺失）: {electron}"),
-                    (entry, f"malo 未构建（out/main 缺失）: cd {MALO_REPO} && npm run build")):
+                    (entry, f"malo 未构建（out/main 缺失）: cd {repo} && npm run build")):
         if not p.exists():
             raise MaloError(f"无法拉起 malo daemon——{hint}")
     cmd = [str(electron), ".", "--mode=daemon", f"--data-dir={broker_file.parent}"]
@@ -272,7 +288,7 @@ def _spawn_daemon(broker_file: Path, log_path: Path, debug_port: int | None = No
         log.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} spawn by {started_by} =====\n")
         log.flush()
         subprocess.Popen(
-            cmd, cwd=MALO_REPO, env=env,
+            cmd, cwd=repo, env=env,
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             start_new_session=True)
 
@@ -410,8 +426,8 @@ def ensure_daemon(wait_s: float = 60.0, log_path: Path | None = None,
                 f"{endpoint} 有进程在监听，但 {broker_path} 里没有 broker token"
                 f"（{who}），不拉起也不复用。"
                 f"确认端口上是谁：lsof -nP -iTCP:{_broker_port(endpoint)} -sTCP:LISTEN")
-        _require_runtime_here()
-        _log(f"daemon 不在（{endpoint}），后台拉起（{MALO_REPO}）")
+        repo = _require_runtime_here()
+        _log(f"daemon 不在（{endpoint}），后台拉起（{repo}）")
         return _wait_ready(broker_path, wait_s, debug_port, log, spawn)
 
 
@@ -474,26 +490,52 @@ def import_profile_login(lease: "MaloLease", profile: str, cdp_url: str, domains
     return lease._post(f"/v1/profiles/{profile}/import", body)
 
 
+def _finite_ms(value: object, default_ms: float) -> float:
+    """把入参毫秒值转成有限浮点数；缺省或非法类型回退默认值，让服务端返回明确 400。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default_ms
+    number = float(value)
+    return number if math.isfinite(number) else default_ms
+
+
 def _default_call_timeout(tool: str, payload: dict | None) -> float:
     """客户端等待时长不能短于 daemon 侧同一操作的最长等待，否则 daemon 还在等、客户端先超时。"""
-    payload = payload or {}
+    payload = payload if isinstance(payload, dict) else {}
     if tool == "login":
-        daemon_wait = payload.get("timeout_ms", 30_000)
-        return max(30, float(daemon_wait) / 1000 + 30)
+        daemon_wait = _finite_ms(payload.get("timeout_ms"), 30_000)
+        return max(30.0, daemon_wait / 1000 + 30)
+    if tool == "navigate":
+        timeout_ms = _finite_ms(payload.get("timeout_ms"), 30_000)
+        settle_ms = _finite_ms(payload.get("settle_ms"), 6_000)
+        return max(120.0, (timeout_ms + settle_ms) / 1000 + 30)
+    if tool in ("wait_for", "assert"):
+        default_ms = 10_000 if tool == "wait_for" else 5_000
+        daemon_wait = _finite_ms(payload.get("timeout_ms"), default_ms)
+        return max(120.0, daemon_wait / 1000 + 30)
+    if tool == "sleep":
+        daemon_wait = max(0.0, _finite_ms(payload.get("ms"), 0))
+        return max(120.0, daemon_wait / 1000 + 30)
     if tool == "run_steps":
-        steps = payload.get("steps") or []
+        steps = payload.get("steps")
+        if not isinstance(steps, list):
+            return 120.0
         total = 0.0
         for step in steps:
             if not isinstance(step, dict):
                 continue
-            if step.get("type") == "sleep":
-                total += max(0, float(step.get("ms", 0))) / 1000
-            elif step.get("type") in ("wait_for", "assert"):
-                total += float(step.get("timeout_ms", 10_000 if step["type"] == "wait_for" else 5_000)) / 1000
+            step_type = step.get("type")
+            if step_type == "sleep":
+                total += max(0.0, _finite_ms(step.get("ms"), 0)) / 1000
+            elif step_type in ("wait_for", "assert"):
+                default_ms = 10_000 if step_type == "wait_for" else 5_000
+                total += max(0.0, _finite_ms(step.get("timeout_ms"), default_ms)) / 1000
+            elif step_type == "navigate":
+                total += (max(0.0, _finite_ms(step.get("timeout_ms"), 30_000))
+                          + max(0.0, _finite_ms(step.get("settle_ms"), 6_000))) / 1000
             else:
                 total += 15
-        return min(3600, total + 30)
-    return 120
+        return min(3600.0, total + 30)
+    return 120.0
 
 
 def open_session(agent_id: str, url: str, profile: str | None = None,
@@ -503,7 +545,10 @@ def open_session(agent_id: str, url: str, profile: str | None = None,
                  settle_ms: int = 3000,
                  width: int = 1440, height: int = 900,
                  broker_file: Path | str | None = None,
-                 daemon_args: list[str] | None = None) -> tuple["MaloLease", "MaloSession"]:
+                 daemon_args: list[str] | None = None,
+                 popup: str | None = None,
+                 permissions: list[str] | None = None,
+                 track_holder: bool = True) -> tuple["MaloLease", "MaloSession"]:
     """一步到位：拉起 daemon → 租约 → profile 会话 → 导航到 url。
 
     返回 (lease, session)；调用方 finally 里 session.close() + lease.release()
@@ -513,10 +558,12 @@ def open_session(agent_id: str, url: str, profile: str | None = None,
     width/height 是会话视口（CSS 内容区，录制场景按 16:9 给）。
     """
     lease = acquire_lease(agent_id, required_tools=required_tools, log_path=log_path,
-                          debug_port=debug_port, broker_file=broker_file, daemon_args=daemon_args)
+                          debug_port=debug_port, broker_file=broker_file, daemon_args=daemon_args,
+                          track_holder=track_holder)
     try:
         session = lease.new_session(f"{profile or 'anon'}-session", profile=profile,
-                                    width=width, height=height)
+                                    width=width, height=height,
+                                    popup=popup, permissions=permissions)
         r = session.call("navigate", {"url": url, "timeout_ms": 45_000,
                                       "settle_ms": settle_ms})
         if isinstance(r, dict) and r.get("ok") is False:
@@ -551,11 +598,11 @@ class MaloLease:
         missing = [t for t in required if t not in names]
         if missing:
             raise MaloError(f"运行中的 malo daemon 缺工具 {missing}（版本过旧），"
-                            f"需升级 {MALO_REPO} 并重启 daemon")
+                            f"需升级 {_resolve_repo()} 并重启 daemon")
         lacking = [f for f in required_features if f not in self.features]
         if lacking:
             raise MaloError(f"运行中的 malo daemon 缺能力 {lacking}（版本过旧），"
-                            f"需升级 {MALO_REPO} 并重启 daemon")
+                            f"需升级 {_resolve_repo()} 并重启 daemon")
 
     def heartbeat(self) -> None:
         # 心跳/释放都是 broker 路由（lease 端口只挂 session 工具）
@@ -601,11 +648,17 @@ class MaloLease:
                 _log(f"⚠️ 租约释放失败（不影响本次产出）：{e}")
 
     def new_session(self, name: str, profile: str | None = None,
-                    width: int = 1440, height: int = 900) -> "MaloSession":
+                    width: int = 1440, height: int = 900,
+                    popup: str | None = None,
+                    permissions: list[str] | None = None) -> "MaloSession":
         self._ensure_usable()
         body: dict = {"name": name, "width": width, "height": height}
         if profile:
             body["profile"] = profile
+        if popup is not None:
+            body["popup"] = popup
+        if permissions is not None:
+            body["permissions"] = permissions
         r = self._post("/v1/sessions", body)
         return MaloSession(self, r["session_id"], r["session_token"])
 
@@ -638,8 +691,9 @@ class MaloSession:
 
         注意：业务失败（如 assert 不成立）是 HTTP 200 + result.ok=false，
         由调用方读语义，本层不吞不判。
-        timeout 不传时按工具在 daemon 侧的最长等待推算（login、run_steps 会比默认长）。
+        timeout 不传时按工具在 daemon 侧的最长等待推算（login、run_steps、navigate、wait_for 等会比默认长）。
         """
+        self.lease._ensure_usable()
         wait = _default_call_timeout(tool, payload) if timeout is None else timeout
         r = _http("POST", f"{self.lease.endpoint}/v1/sessions/{self.id}/tools/{tool}",
                   payload or {}, self._headers, timeout=wait)

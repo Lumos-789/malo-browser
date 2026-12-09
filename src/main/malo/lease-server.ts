@@ -3,8 +3,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
-import { isDemoError } from "../../shared/errors";
-import type { MaloAction, MaloLoginInput } from "../../shared/malo";
+import { isDemoError, DemoError } from "../../shared/errors";
 import { MALO_TOOLS } from "../../shared/malo-tools";
 import { explainListenFailure } from "../tools";
 import {
@@ -20,7 +19,7 @@ import {
 } from "./http";
 import type { SessionManager } from "./session-manager";
 import { parsePermissions } from "./permissions";
-import { assertFailureResult, invokeMaloTool } from "./tools";
+import { assertFailureResult, assertKnownToolArgs, invokeMaloTool, MALO_ACTION_TOOLS } from "./tools";
 
 export type LeaseServerOptions = {
   port: number;
@@ -183,7 +182,7 @@ export async function startLeaseServer(options: LeaseServerOptions): Promise<Lea
     const profileMatch = /^\/v1\/profiles\/([^/]+)$/.exec(url.pathname);
     if (url.pathname === "/v1/profiles/prune" && req.method === "POST") {
       const body = await readJsonObject(req);
-      sendJson(res, 200, await options.manager.pruneProfiles(readIdleDays(body), body.apply === true));
+      sendJson(res, 200, await options.manager.pruneProfiles(readIdleDays(body), readOptionalApply(body)));
       return;
     }
     if (profileMatch && req.method === "DELETE") {
@@ -233,11 +232,13 @@ export async function startLeaseServer(options: LeaseServerOptions): Promise<Lea
       const tool = decodeURIComponent(toolMatch[2]);
       const body = await readJsonObject(req);
       if (tool === "close") {
+        assertKnownToolArgs("close", body);
         await options.manager.close(id);
         sendJson(res, 200, { tool: "close", result: { closed: true } });
         return;
       }
       if (tool === "profiles") {
+        assertKnownToolArgs("profiles", body);
         const action = body.action ?? "list";
         if (action === "list") {
           sendJson(res, 200, { tool, result: { profiles: await options.manager.listProfiles() } });
@@ -252,7 +253,7 @@ export async function startLeaseServer(options: LeaseServerOptions): Promise<Lea
           sendJson(
             res,
             200,
-            { tool, result: await options.manager.pruneProfiles(readIdleDays(body), body.apply === true) },
+            { tool, result: await options.manager.pruneProfiles(readIdleDays(body), readOptionalApply(body)) },
           );
           return;
         }
@@ -289,24 +290,22 @@ export async function startLeaseServer(options: LeaseServerOptions): Promise<Lea
       }
       if (op === "navigate" && req.method === "POST") {
         const body = await readJsonObject(req);
-        if (typeof body.url !== "string") throw new BadRequest("url 必须是字符串");
-        const timeoutMs = readOptionalTimeout(body.timeout_ms, 30_000);
-        const settleMs = readOptionalSettle(body.settle_ms, 6_000);
-        sendJson(res, 200, await session.navigate(body.url, timeoutMs, settleMs));
+        const { result } = await invokeMaloTool("navigate", body, session);
+        sendJson(res, 200, result);
         return;
       }
       if (op === "observe" && req.method === "GET") {
-        const mode = url.searchParams.get("mode") ?? "light";
-        if (mode !== "light" && mode !== "screenshot") {
-          throw new BadRequest("mode 只能是 light 或 screenshot");
-        }
-        const maxChars = readQueryInteger(url.searchParams.get("max_chars"), "max_chars", 2_000, 0, 20_000);
-        const clipSelector = url.searchParams.get("clip_selector") ?? undefined;
-        sendJson(res, 200, await session.observe(mode, maxChars, clipSelector));
+        const args = readQueryArgs(url.searchParams, new Set(["max_chars"]));
+        const { result } = await invokeMaloTool("observe", args, session);
+        sendJson(res, 200, result);
         return;
       }
       if (op === "actions" && req.method === "POST") {
         const body = await readJsonObject(req);
+        const extraKeys = Object.keys(body).filter((key) => key !== "action");
+        if (extraKeys.length > 0) {
+          throw new BadRequest(`actions 不接受未知参数：${extraKeys.join(", ")}（仅接受 action）`);
+        }
         const action = body.action;
         if (typeof action !== "object" || action === null || Array.isArray(action)) {
           throw new BadRequest("action 必须是对象");
@@ -315,38 +314,31 @@ export async function startLeaseServer(options: LeaseServerOptions): Promise<Lea
         if (typeof typed.type !== "string" || typed.type === "") {
           throw new BadRequest("action.type 必须是非空字符串");
         }
-        sendJson(res, 200, await session.act(action as MaloAction));
+        if (!MALO_ACTION_TOOLS.has(typed.type)) {
+          throw new DemoError("E_UNSUPPORTED", `未知动作：${typed.type}`);
+        }
+        const actionArgs = { ...typed };
+        delete actionArgs.type;
+        const { result } = await invokeMaloTool(typed.type, actionArgs, session);
+        sendJson(res, 200, result);
         return;
       }
       if (op === "events" && req.method === "GET") {
-        const after = readQueryInteger(url.searchParams.get("after"), "after", 0, 0, Number.MAX_SAFE_INTEGER);
-        const limit = readQueryInteger(url.searchParams.get("limit"), "limit", 100, 1, 200);
-        sendJson(res, 200, session.eventsAfter(after, limit));
+        const args = readQueryArgs(url.searchParams, new Set(["after", "limit"]));
+        const { result } = await invokeMaloTool("events", args, session);
+        sendJson(res, 200, result);
         return;
       }
       if (op === "login" && req.method === "POST") {
         const body = await readJsonObject(req);
-        sendJson(res, 200, await session.login(body as MaloLoginInput));
+        const { result } = await invokeMaloTool("login", body, session);
+        sendJson(res, 200, result);
         return;
       }
       if (op === "watch" && req.method === "POST") {
         const body = await readJsonObject(req);
-        if (body.show !== undefined && typeof body.show !== "boolean") {
-          throw new BadRequest("show 必须是布尔值");
-        }
-        if (body.focus !== undefined && typeof body.focus !== "boolean") {
-          throw new BadRequest("focus 必须是布尔值");
-        }
-        sendJson(
-          res,
-          200,
-          await session.watch({
-            show: body.show as boolean | undefined,
-            focus: body.focus as boolean | undefined,
-            width: readOptionalDimension(body.width, "width"),
-            height: readOptionalDimension(body.height, "height"),
-          }),
-        );
+        const { result } = await invokeMaloTool("watch", body, session);
+        sendJson(res, 200, result);
         return;
       }
     }
@@ -414,6 +406,27 @@ function readDomains(raw: unknown): string[] {
   return (raw as string[]).map((domain) => domain.trim());
 }
 
+function readOptionalApply(body: Record<string, unknown>): boolean {
+  if (body.apply === undefined) return false;
+  if (typeof body.apply !== "boolean") throw new BadRequest("apply 必须是布尔值");
+  return body.apply;
+}
+
+function readQueryArgs(
+  params: URLSearchParams,
+  numericKeys: ReadonlySet<string>,
+): Record<string, unknown> {
+  const args: Record<string, unknown> = {};
+  for (const [key, value] of params.entries()) {
+    if (numericKeys.has(key)) {
+      if (value !== "") args[key] = Number(value);
+    } else {
+      args[key] = value;
+    }
+  }
+  return args;
+}
+
 function readIdleDays(body: Record<string, unknown>): number {
   if (body.min_idle_days === undefined) {
     throw new BadRequest("prune 需要 min_idle_days：多少天没用过的 profile 算候选");
@@ -423,37 +436,4 @@ function readIdleDays(body: Record<string, unknown>): number {
     throw new BadRequest("min_idle_days 必须是非负数");
   }
   return days;
-}
-
-function readOptionalTimeout(value: unknown, fallback: number): number {
-  if (value === undefined) return fallback;
-  const number = Number(value);
-  if (!Number.isInteger(number) || number < 100 || number > 120_000) {
-    throw new BadRequest("timeout_ms 必须是 100-120000 的整数");
-  }
-  return number;
-}
-
-function readOptionalSettle(value: unknown, fallback: number): number {
-  if (value === undefined) return fallback;
-  const number = Number(value);
-  if (!Number.isInteger(number) || number < 0 || number > 15_000) {
-    throw new BadRequest("settle_ms 必须是 0-15000 的整数");
-  }
-  return number;
-}
-
-function readQueryInteger(
-  raw: string | null,
-  field: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  if (raw === null || raw === "") return fallback;
-  const number = Number(raw);
-  if (!Number.isInteger(number) || number < min || number > max) {
-    throw new BadRequest(`${field} 必须是 ${min}-${max} 的整数`);
-  }
-  return number;
 }

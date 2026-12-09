@@ -380,14 +380,14 @@ export class BrowserSession {
     maxChars = 2_000,
     clipSelector?: string,
   ): Promise<MaloObservation> {
-    return observePage(this, mode, maxChars, clipSelector);
+    return this.running(() => observePage(this, mode, maxChars, clipSelector));
   }
 
   snapshot(input: SnapshotInput = {}): Promise<MaloSnapshot> {
-    return snapshotPage(this, input);
+    return this.running(() => snapshotPage(this, input));
   }
   extract(input: ExtractInput): Promise<MaloExtractResult> {
-    return extractElements(this, input);
+    return this.running(() => extractElements(this, input));
   }
 
   assertExpectations(input: MaloAssertInput): Promise<MaloAssertResult> {

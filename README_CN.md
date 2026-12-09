@@ -9,7 +9,7 @@
 把网页演示拆成 Stage（给观众看）和 Recorder（固定规格录制），不 fork 浏览器内核，
 演示流程用场景脚本编排，配 Director 控制台与本地控制 API。
 
-当前版本 0.4.1：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
+当前版本 0.4.2：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
 证据文件、最小 `.app`，以及[agent 运行时](#malo-browseragent-运行时)。
 
 ## 安装
@@ -21,8 +21,8 @@
   `package.json`，版本不满足时包管理器在安装阶段就给出明确提示（yarn 直接失败；
   npm / pnpm 默认打印 EBADENGINE 警告、`engine-strict` 下失败），不会拖到
   vite / vitest 深处才炸出难懂的错误。
-- `PATH` 上有 ffmpeg 与 ffprobe（先查 `PATH`，再回退到 Homebrew / 本地安装目录）；
-  缺失时以退出码 3 结束。
+- `PATH` 上有 ffmpeg 与 ffprobe——仅演示录制模式需要，纯用 agent 浏览器运行时不依赖
+  （先查 `PATH`，再回退到 Homebrew / 本地安装目录；录制模式缺失时以退出码 3 结束）。
 - macOS 是已验证路径：窗口模式与录制在 macOS 上实测，隐藏模式使用 accessory 激活策略。
 - Python 3 用于起内置 fixture 静态服务（`python3 -m http.server`）、Python 客户端及其离线用例
   （`npm test` 会跑）。
@@ -34,16 +34,17 @@
 git clone https://github.com/Lumos-789/malo-browser.git
 cd malo-browser
 npm install
-npm run build
+npm run setup
 ```
 
-`npm run build` 用 tsc 编译主进程、用 vite 打包 fixture 与 director 控制台。
-`npm run typecheck` 只做类型检查、不产物；`npm test` 跑 vitest 单元测试和 Python 客户端的离线用例；
-`npm run test:client` 只跑客户端这一套。
+`npm run setup` 会先下载 Electron 二进制（`npx install-electron`），再执行 `npm run build`
+（用 tsc 编译主进程、用 vite 打包 fixture 与 director 控制台；只跑 daemon 时也可用
+`npm run build:daemon` 只编主进程）。`npm run typecheck` 只做类型检查、不产物；
+`npm test` 跑 vitest 单元测试和 Python 客户端的离线用例；`npm run test:client` 只跑客户端这一套。
 
-`npm install` 不下载 Electron 二进制：本仓锁定的 `electron` 包没有安装脚本，二进制要到第一次
-`require('electron')` 才下载。用 Python 客户端之前先跑一次 `npx install-electron`（客户端直接读
-二进制路径）。二进制从 Electron 的 GitHub Release 下载，`ELECTRON_MIRROR` 可以指向镜像。
+单独跑 `npm install` 不会下载 Electron 二进制（本仓锁定的 `electron` 包没有安装脚本；
+`ELECTRON_MIRROR` 可以把下载指向镜像）。从插件副本导入 `clients/python/malo_client.py` 时，
+设置环境变量 `MALO_REPO=<源码仓路径>` 即可让它自动从本地源码仓拉起 daemon。
 
 ### 插件形态
 
@@ -81,7 +82,9 @@ npx electron . --mode=record --seconds=10 --out=evidence --label=hidden
 
 | 命令 | 作用 |
 |---|---|
+| `npm run setup` | 下载 Electron 二进制并执行 `npm run build` |
 | `npm run build` | 编译主进程（tsc），打包 fixture 与 director（vite） |
+| `npm run build:daemon` | 只编译主进程（供 daemon 使用） |
 | `npm run typecheck` | 主进程 + renderer 类型检查，不产物 |
 | `npm test` | vitest 单元测试 + Python 客户端的离线用例 |
 | `npm start` | Director 控制台 + Stage；Stage 以 `inactive` 显示，不抢焦点 |
