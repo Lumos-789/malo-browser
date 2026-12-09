@@ -11,11 +11,60 @@ the scripted web demo tool it grew out of: a Stage (what the audience sees) and 
 Recorder (fixed-spec capture) that split a web demo without forking the browser engine,
 with scene scripts, a Director console and a loopback control API on top.
 
-This is a working prototype (0.4.2): hidden recording, physical CDP input, an overlay,
+This is a working prototype (0.4.3): hidden recording, physical CDP input, an overlay,
 1080p30 output, evidence files, a minimal `.app`, and the
 [agent runtime](#malo-browser-agent-runtime).
 
 ## Install
+
+### Quick start (install the plugin in your agent host)
+
+Installing the plugin gives your agent the `malo-browser` skill, protocol docs and Python
+client. The Electron runtime itself lives in a local source checkout (see
+[Prepare the local runtime](#prepare-the-local-runtime) below — your agent can also run
+those commands after the plugin is installed).
+
+#### Codex (CLI & Desktop App)
+
+```bash
+codex plugin marketplace add Lumos-789/malo-browser
+codex plugin add malo-browser@malo-browser
+```
+
+- Already cloned locally? Add the repo via GitHub (`Lumos-789/malo-browser`) rather than a
+  local checkout that already has `node_modules/` (Codex copies a local marketplace
+  directory verbatim into its plugin cache). If you only have a clean local clone without
+  `node_modules/`, `codex plugin marketplace add /path/to/malo-browser && codex plugin add malo-browser@malo-browser`
+  works too.
+- In the Codex Desktop App: open **Plugins → Add marketplace**, enter
+  `Lumos-789/malo-browser` (or pick a local clone), then install **Malo Browser**.
+- Upgrade / remove: for a GitHub marketplace, run
+  `codex plugin marketplace upgrade malo-browser && codex plugin add malo-browser@malo-browser`
+  (for a local clone, `git pull` first and re-run `codex plugin add malo-browser@malo-browser`).
+  Remove with `codex plugin remove malo-browser@malo-browser`.
+
+#### ZCode
+
+```bash
+zcode plugins marketplace add Lumos-789/malo-browser
+zcode plugins install malo-browser@malo-browser -s user
+```
+
+- In ZCode Desktop: **Plugin Marketplace → Add marketplace** → enter
+  `Lumos-789/malo-browser` (or drag a clean local clone without `node_modules/` in) →
+  install `malo-browser`.
+- Upgrade / remove:
+  `zcode plugins marketplace update malo-browser && zcode plugins update malo-browser@malo-browser`
+  / `zcode plugins uninstall malo-browser@malo-browser`.
+
+#### DSH (DeepSeek Harness)
+
+DSH needs the **prebuilt** bundle (installing straight from the git repo lacks compiled
+`out/` files). Every Release ships `malo-browser-<version>-dsh.tgz`:
+
+```bash
+dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v0.4.3/malo-browser-0.4.3-dsh.tgz
+```
 
 ### Requirements
 
@@ -33,7 +82,7 @@ This is a working prototype (0.4.2): hidden recording, physical CDP input, an ov
   client and its offline tests, which `npm test` runs.
 - git.
 
-### From source
+### Prepare the local runtime
 
 ```bash
 git clone https://github.com/Lumos-789/malo-browser.git
@@ -51,29 +100,24 @@ director console with vite; `npm run build:daemon` compiles only the main proces
 
 `npm install` alone does not download the Electron binary because the `electron` package
 pinned here has no install script (`ELECTRON_MIRROR` points `npx install-electron` at a
-mirror). When importing `clients/python/malo_client.py` from a plugin copy, set
-`MALO_REPO=/path/to/malo-browser` so it can auto-spawn the daemon from your checkout.
+mirror). When importing `clients/python/malo_client.py` from a plugin copy (Codex, ZCode
+or DSH cache), export `MALO_REPO=/path/to/malo-browser` so it auto-spawns the daemon from
+your checkout — do not run `npm install` inside the plugin cache directory.
 
-### Plugin packaging
+### Plugin packaging layout
 
 The repository is both the app and the plugin carrier; there is no second copy of the
 source.
 
-- ZCode plugin: `.zcode-plugin/plugin.json` (name `malo-browser`, version kept in sync
-  with the repo), skill `skills/malo-browser/SKILL.md` (install / configure /
-  troubleshoot; it does not reimplement the product), icon
-  `assets/malo-browser/icon.png` (512x512). The repository root carries its own
-  marketplace catalog `marketplace.json`, so add the repo itself as a plugin marketplace:
-  Plugin Marketplace → Add marketplace → drag this repo in (or choose its directory) →
-  install `malo-browser`; command-line equivalent
-  `zcode plugins marketplace add Lumos-789/malo-browser && zcode plugins install malo-browser@malo-browser -s user`.
-- DSH bundle: `package.json` declares `dsh.bundle` (patch -> repo-root
-  `cordis.patch.yml`) and `index.js` mounts `skills/` through `bundledSkillDir`.
-  `engines.dsh` and the optional `@deepseek-ai/*` peerDependencies are in
-  `package.json`; because the peer is optional, it does not affect `npm install` for the
-  Electron app. DSH needs the **prebuilt** bundle (installing straight from the repo lacks
-  the compiled output); every Release ships `malo-browser-<version>-dsh.tgz`:
-  `dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v<version>/malo-browser-<version>-dsh.tgz`.
+- Codex: `.codex-plugin/plugin.json` (manifest + UI icons & prompts) and
+  `.agents/plugins/marketplace.json` (repo-root Codex marketplace catalog).
+- ZCode: `.zcode-plugin/plugin.json`, `marketplace.json` (repo-root ZCode marketplace
+  catalog) and `assets/malo-browser/icon.png` (512x512).
+- DSH: `package.json` (`dsh.bundle`, `engines.dsh`, optional `@deepseek-ai/*`
+  peerDependencies), `cordis.patch.yml`, `index.js` (`bundledSkillDir` mounting
+  `skills/`), packed with `scripts/pack-dsh-bundle.sh` into each Release tarball.
+- Shared skill & client: `skills/malo-browser/SKILL.md`, `clients/python/malo_client.py`,
+  `docs/malo-browser.md`, `docs/malo-tools.md`.
 
 ## Run
 

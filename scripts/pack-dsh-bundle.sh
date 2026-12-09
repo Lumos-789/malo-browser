@@ -28,7 +28,7 @@ mkdir -p "$STAGE/package"
 # The bundled skill links to docs/*.md and schemas/scene.schema.json, so the
 # tarball must carry them (npm's `files` is not what stages this directory).
 # resources/ is the Dock icon that out/main reads at runtime.
-cp -R index.js cordis.patch.yml package.json assets resources skills out docs schemas \
+cp -R index.js cordis.patch.yml package.json assets clients resources skills out docs schemas \
       README.md README_CN.md CHANGELOG.md LICENSE "$STAGE/package/"
 
 echo "==> packing ${OUT}"

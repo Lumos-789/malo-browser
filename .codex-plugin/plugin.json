@@ -1,6 +1,6 @@
 {
   "name": "malo-browser",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Agent browser runtime and scripted web demo tool: a daemon hands out port leases with isolated, profile-backed browser sessions that agents drive through 27 session tools (snapshots with iframe content, typed input, one-shot credential login, network capture, and a watch window that can show the page to a human without stealing focus), plus a visible Electron stage, hidden 1080p30 recording with evidence files, a director console and a loopback control API.",
   "author": {
     "name": "Lumos-789",
@@ -27,8 +27,18 @@
     "developerName": "Lumos-789",
     "category": "Developer Tools",
     "capabilities": [
+      "Interactive",
       "Read",
-      "Run commands"
-    ]
+      "Write"
+    ],
+    "websiteURL": "https://github.com/Lumos-789/malo-browser",
+    "defaultPrompt": [
+      "Start the malo-browser agent runtime and open an isolated session on a page",
+      "Use malo-browser to record a demo video of this web page with evidence files"
+    ],
+    "brandColor": "#0B1220",
+    "composerIcon": "./assets/malo-browser/icon.png",
+    "logo": "./assets/malo-browser/icon.png",
+    "screenshots": []
   }
 }

@@ -145,16 +145,39 @@ describe("malo-browser tool manifest", () => {
     }
   });
 
-  it("keeps the .codex-plugin description in step with .zcode-plugin", () => {
-    const read = (rel: string) =>
-      JSON.parse(readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8")) as {
-        description: string;
+  it("keeps the .codex-plugin manifest aligned with .zcode-plugin and the Codex marketplace", () => {
+    const read = <T,>(rel: string) =>
+      JSON.parse(readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8")) as T;
+    const zcode = read<{ name: string; version: string; description: string }>(".zcode-plugin/plugin.json");
+    const codex = read<{
+      name: string;
+      version: string;
+      description: string;
+      skills: string;
+      interface: {
+        logo?: string;
+        composerIcon?: string;
+        defaultPrompt?: string[];
+        capabilities?: string[];
       };
-    const codex = read(".codex-plugin/plugin.json");
-    expect(codex.description).toBe(read(".zcode-plugin/plugin.json").description);
+    }>(".codex-plugin/plugin.json");
+    const codexMarket = read<{
+      name: string;
+      plugins: { name: string; source: { source: string; path: string } }[];
+    }>(".agents/plugins/marketplace.json");
+    expect(codex.name).toBe(zcode.name);
+    expect(codex.version).toBe(zcode.version);
+    expect(codex.description).toBe(zcode.description);
+    expect(codex.skills).toBe("./skills/");
+    expect(codex.interface.logo).toBe("./assets/malo-browser/icon.png");
+    expect(codex.interface.composerIcon).toBe("./assets/malo-browser/icon.png");
+    expect(codex.interface.defaultPrompt?.length).toBeGreaterThan(0);
     const match = /(\d+)\s*session\s*tools/.exec(codex.description);
     expect(match, ".codex-plugin description 缺少 session 工具数声明").not.toBeNull();
     expect(Number(match![1])).toBe(MALO_TOOLS.length);
+    const entry = codexMarket.plugins.find((plugin) => plugin.name === zcode.name);
+    expect(entry, ".agents/plugins/marketplace.json 缺少 malo-browser 条目").toBeDefined();
+    expect(entry!.source).toEqual({ source: "local", path: "./" });
   });
 
   it("keeps the session tool count in package.json, marketplace.json and the docs equal to MALO_TOOLS.length", () => {

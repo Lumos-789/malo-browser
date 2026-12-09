@@ -41,9 +41,12 @@ install script), so `npm run setup` runs `npx install-electron && npm run build`
 step (`ELECTRON_MIRROR` points the download at a mirror; `npm run build:daemon` rebuilds
 only the main process for daemon use).
 
-To let the plugin copy's `clients/python/malo_client.py` auto-spawn the daemon without
-switching import paths, export `MALO_REPO=/path/to/malo-browser` (or import
-`clients/python/malo_client.py` from the cloned repo directly).
+To let a plugin copy's `clients/python/malo_client.py` (in Codex, ZCode or DSH cache)
+auto-spawn the daemon without switching import paths, export `MALO_REPO=/path/to/malo-browser`
+(or import `clients/python/malo_client.py` from the cloned repo directly). Do not run
+`npm install` inside a plugin cache directory. In sandboxed Codex runs, talking to the local
+daemon needs loopback HTTP access to `127.0.0.1:7410-7499` and read/write access to
+`~/.malo-browser`.
 
 Sanity gate: `npm run typecheck && npm test` — all green before anything else (`npm test`
 already runs the Python client suite).

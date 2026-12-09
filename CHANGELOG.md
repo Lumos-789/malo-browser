@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.3
+
+Codex 插件完整兼容与三端安装指引收口；浏览器运行时行为、工具清单（27 个）、事件名与能力清单不变。
+
+- **补齐 Codex 仓库根直装与完整插件元数据。**新增 `.agents/plugins/marketplace.json`（`.gitignore` 放行该清单，其余 `.agents/` 仍忽略），Codex 用户可直接通过 `codex plugin marketplace add Lumos-789/malo-browser && codex plugin add malo-browser@malo-browser` 安装。`.codex-plugin/plugin.json` 补齐 `interface.logo`、`interface.composerIcon`、`interface.defaultPrompt`、`interface.brandColor`、`interface.websiteURL`，并将 `capabilities` 对齐 Codex 枚举 `["Interactive", "Read", "Write"]`；单测 `malo-tools.test.ts` 新增对 `.codex-plugin/plugin.json` 与 `.agents/plugins/marketplace.json` 的防漂移断言。
+- **插件缓存副本判定覆盖仓库根直装与 DSH 形态。**`clients/python/malo_client.py` 的 `_require_runtime_here()` 与 `_repo_version()` 新增识别 Codex / ZCode / DSH 插件缓存目录（即使带 `package.json` 或由 `MALO_REPO` 误指），既不会误杀运行中的旧 daemon，也会明确提示不要在缓存目录里 `npm install` 并引导设置 `MALO_REPO` 指向本地源码仓（附离线单测）；`scripts/pack-dsh-bundle.sh` 同步纳入 `clients/`，与文档口径一致。
+- **重写双语 README 安装章节，面向三端用户给出即抄即用指引。**`README.md` 与 `README_CN.md` 顶部安装区按 Codex / ZCode / DSH 分节给出完整安装、升级、卸载命令与本地运行时构建步骤；`skills/malo-browser/SKILL.md` 补充插件缓存与 Codex 沙盒 loopback 权限说明。
+
 ## 0.4.2
 
 整体优化轮：修复四处功能正确性缺陷、收口 HTTP 路由与工具参数校验为单一事实源，并降低外部用户安装插件后首次拉起运行时的门槛；工具清单（27 个）、事件名与能力清单不变。

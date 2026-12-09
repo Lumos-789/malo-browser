@@ -4,7 +4,10 @@ dist/
 evidence/
 *.log
 .DS_Store
-.agents/
+.agents/*
+!.agents/plugins/
+.agents/plugins/*
+!.agents/plugins/marketplace.json
 .v2c/
 .video_agent/
 

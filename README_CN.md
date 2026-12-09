@@ -9,10 +9,55 @@
 把网页演示拆成 Stage（给观众看）和 Recorder（固定规格录制），不 fork 浏览器内核，
 演示流程用场景脚本编排，配 Director 控制台与本地控制 API。
 
-当前版本 0.4.2：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
+当前版本 0.4.3：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
 证据文件、最小 `.app`，以及[agent 运行时](#malo-browseragent-运行时)。
 
 ## 安装
+
+### 快速开始（在你的 Agent 宿主里装插件）
+
+安装插件后，你的 Agent 就会获得 `malo-browser` 技能、协议文档和 Python 客户端。
+Electron 浏览器运行时本身在本地源码仓里构建（见下方[准备本地运行时](#准备本地运行时)；
+装好插件后，也可以直接让 Agent 按技能指引帮你把运行时装好）。
+
+#### Codex（CLI 与桌面 App）
+
+```bash
+codex plugin marketplace add Lumos-789/malo-browser
+codex plugin add malo-browser@malo-browser
+```
+
+- 推荐直接填 GitHub 仓库 `Lumos-789/malo-browser`（如果本地已装过 `node_modules/`，不要把
+  已构建的本地目录直接添加为市场，否则目录型市场会把 `node_modules/` 一并拷进插件缓存；
+  干净未装依赖的本地克隆目录则可用 `codex plugin marketplace add /path/to/malo-browser`）。
+- Codex 桌面端操作路径：**插件 → 添加市场（Add marketplace）** → 填入
+  `Lumos-789/malo-browser`（或选本地目录）→ 安装 **Malo Browser**。
+- 升级 / 卸载：GitHub 市场运行
+  `codex plugin marketplace upgrade malo-browser && codex plugin add malo-browser@malo-browser`
+  （本地目录市场先 `git pull`，再重跑 `codex plugin add malo-browser@malo-browser`）；
+  卸载用 `codex plugin remove malo-browser@malo-browser`。
+
+#### ZCode
+
+```bash
+zcode plugins marketplace add Lumos-789/malo-browser
+zcode plugins install malo-browser@malo-browser -s user
+```
+
+- ZCode 桌面端操作路径：**插件市场 → 添加插件市场** → 填入 `Lumos-789/malo-browser`
+  （或拖入未装 `node_modules/` 的干净本地克隆目录）→ 安装 `malo-browser`。
+- 升级 / 卸载：
+  `zcode plugins marketplace update malo-browser && zcode plugins update malo-browser@malo-browser`
+  / `zcode plugins uninstall malo-browser@malo-browser`。
+
+#### DSH（DeepSeek Harness）
+
+DSH 需要**预构建**安装包（直接从 Git 仓库装会缺编译产物 `out/`），每个 GitHub Release
+都附带 `malo-browser-<版本>-dsh.tgz`：
+
+```bash
+dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v0.4.3/malo-browser-0.4.3-dsh.tgz
+```
 
 ### 环境要求
 
@@ -28,7 +73,7 @@
   （`npm test` 会跑）。
 - git。
 
-### 从源码
+### 准备本地运行时
 
 ```bash
 git clone https://github.com/Lumos-789/malo-browser.git
@@ -43,25 +88,24 @@ npm run setup
 `npm test` 跑 vitest 单元测试和 Python 客户端的离线用例；`npm run test:client` 只跑客户端这一套。
 
 单独跑 `npm install` 不会下载 Electron 二进制（本仓锁定的 `electron` 包没有安装脚本；
-`ELECTRON_MIRROR` 可以把下载指向镜像）。从插件副本导入 `clients/python/malo_client.py` 时，
-设置环境变量 `MALO_REPO=<源码仓路径>` 即可让它自动从本地源码仓拉起 daemon。
+`ELECTRON_MIRROR` 可以把下载指向镜像）。从插件副本（Codex / ZCode / DSH 缓存）导入
+`clients/python/malo_client.py` 时，设置环境变量 `MALO_REPO=<源码仓路径>` 即可让它自动
+从本地源码仓拉起 daemon——不要在插件缓存目录里跑 `npm install`。
 
-### 插件形态
+### 插件形态与目录结构
 
 仓库既是应用也是插件载体，不复制第二份源码。
 
-- ZCode 插件：`.zcode-plugin/plugin.json`（名称 `malo-browser`，版本与主仓一致），
-  技能 `skills/malo-browser/SKILL.md`（安装 / 配置 / 排障型，不复制产品逻辑），
-  图标 `assets/malo-browser/icon.png`（512x512）。本仓库根目录自带市场清单
-  `marketplace.json`，直接把仓库当插件市场添加即可：
-  插件市场 → 添加插件市场 → 拖入本仓库目录（或选择目录）→ 安装 `malo-browser`；
-  命令行等价写法 `zcode plugins marketplace add Lumos-789/malo-browser && zcode plugins install malo-browser@malo-browser -s user`。
-- DSH bundle：`package.json` 声明 `dsh.bundle`（patch 指向仓根 `cordis.patch.yml`），
-  `index.js` 用 `bundledSkillDir` 挂载 `skills/`。`engines.dsh` 与
-  `@deepseek-ai/*` peerDependencies 也在 `package.json`；peer 声明为 optional，
-  不影响本仓作为 Electron 应用的 `npm install`。DSH 需要**预构建**安装包（直接从仓库装会缺
-  编译产物），每个 Release 附带 `malo-browser-<版本>-dsh.tgz`：
-  `dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v<版本>/malo-browser-<版本>-dsh.tgz`。
+- Codex：`.codex-plugin/plugin.json`（清单、图标与默认提示语）+ 仓根
+  `.agents/plugins/marketplace.json`（Codex 市场清单）。
+- ZCode：`.zcode-plugin/plugin.json` + 仓根 `marketplace.json` +
+  `assets/malo-browser/icon.png`（512×512）。
+- DSH：`package.json`（声明 `dsh.bundle`、`engines.dsh` 与 optional 的
+  `@deepseek-ai/*` peerDependencies）、`cordis.patch.yml`、`index.js`
+  （`bundledSkillDir` 挂载 `skills/`），由 `scripts/pack-dsh-bundle.sh` 打成 Release
+  预构建 tarball。
+- 三端共享：`skills/malo-browser/SKILL.md`、`clients/python/malo_client.py`、
+  `docs/malo-browser.md`、`docs/malo-tools.md`。
 
 ## 运行
 

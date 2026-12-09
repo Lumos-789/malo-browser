@@ -482,6 +482,34 @@ class DaemonStartupTests(ClientCase):
         # 不许说成依赖装坏了——那会把人引到插件目录里 npm install
         self.assertNotIn("没装好", str(caught.exception))
 
+    def test_a_full_repo_plugin_cache_copy_with_package_json_still_refuses_to_spawn(self):
+        # Codex/ZCode/DSH 插件缓存目录即使带 package.json 也不允许拉起，也不触发版本对账杀掉活着的旧 daemon
+        for rel in (
+            Path(".codex/plugins/cache/malo-browser/0.4.3"),
+            Path(".dsh/profiles/web/node_modules/malo-browser"),
+        ):
+            cache_copy = Path(self.tmp.name) / rel
+            (cache_copy / "node_modules").mkdir(parents=True, exist_ok=True)
+            (cache_copy / "package.json").write_text('{"name":"malo-browser","version":"9.9.9"}')
+            with mock.patch.object(malo, "MALO_REPO", cache_copy):
+                self.assertIsNone(malo._repo_version())
+                with self.assertRaisesRegex(malo.MaloError, "插件副本.*请勿在插件缓存目录里 npm install.*MALO_REPO") as caught:
+                    REAL_SPAWN(cache_copy / "broker.json", cache_copy / "daemon.log")
+                self.assertIn(str(cache_copy), str(caught.exception))
+            # MALO_REPO 误指向插件缓存目录同样拒绝
+            with mock.patch.dict(os.environ, {"MALO_REPO": str(cache_copy)}):
+                self.assertIsNone(malo._repo_version())
+                with self.assertRaisesRegex(malo.MaloError, "MALO_REPO 指向了插件缓存目录"):
+                    REAL_SPAWN(cache_copy / "broker.json", cache_copy / "daemon.log")
+        # 活着的旧 daemon 不会被带 package.json 的插件缓存副本停掉
+        codex_cache = Path(self.tmp.name) / ".codex" / "plugins" / "cache" / "malo-browser" / "0.4.3"
+        self.daemon.version = "0.4.2"
+        self.daemon.broker_file(self.broker_file)
+        with mock.patch.object(malo, "MALO_REPO", codex_cache), mock.patch("os.kill") as kill:
+            info = malo.ensure_daemon(broker_file=self.broker_file)
+        self.assertEqual(info["version"], "0.4.2")
+        kill.assert_not_called()
+
     def test_malo_repo_env_lets_a_plugin_copy_spawn_from_an_external_checkout(self):
         plugin_copy = Path(self.tmp.name) / "plugin-copy"
         plugin_copy.mkdir()

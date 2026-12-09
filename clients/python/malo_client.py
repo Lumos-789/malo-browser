@@ -191,10 +191,26 @@ def _version_tuple(version: object) -> tuple[int, ...]:
     return tuple(parts)
 
 
+def _is_plugin_cache_dir(repo: Path) -> bool:
+    """判断路径是否位于 Codex / ZCode / DSH 插件缓存目录下（这些副本不应就地装依赖或运行 Electron）。"""
+    parts = repo.parts
+    for idx in range(len(parts) - 1):
+        if parts[idx] in (".codex", ".zcode", ".claude") and parts[idx + 1] == "plugins":
+            return True
+        if parts[idx] == ".dsh" and "node_modules" in parts[idx + 1:]:
+            return True
+        if parts[idx] == "plugins" and parts[idx + 1] == "cache" and not (repo / ".git").exists():
+            return True
+    return False
+
+
 def _repo_version() -> str | None:
-    """本仓的版本；客户端被拷到仓外且未设 MALO_REPO 时读不到，返回 None（不做版本对账）。"""
+    """本仓的版本；插件缓存副本或读不到 package.json 时返回 None（不做版本对账，避免停掉无法由副本重启的 daemon）。"""
+    repo = _resolve_repo()
+    if _is_plugin_cache_dir(repo):
+        return None
     try:
-        parsed = json.loads((_resolve_repo() / "package.json").read_text(encoding="utf-8"))
+        parsed = json.loads((repo / "package.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     version = parsed.get("version")
@@ -248,10 +264,20 @@ def _electron_binary(repo: Path) -> Path:
 
 
 def _require_runtime_here() -> Path:
-    """运行时（Electron、构建产物）只在源码仓里；市场装出来的插件副本没有 package.json，带不了运行时。"""
+    """运行时（Electron、构建产物）只在源码仓里；插件缓存副本不带运行时。"""
     repo = _resolve_repo()
+    override = os.environ.get("MALO_REPO", "").strip()
+    if _is_plugin_cache_dir(repo):
+        if override:
+            raise MaloError(
+                f"无法拉起 malo daemon——MALO_REPO 指向了插件缓存目录（{repo}），"
+                "请改为指向已 clone 并构建的 malo-browser 源码仓（npm install && npm run setup）")
+        raise MaloError(
+            f"无法拉起 malo daemon——这里是 malo-browser 的插件副本（{repo}），只带技能、文档和客户端，"
+            "不带运行时：请勿在插件缓存目录里 npm install 或运行 Electron；按 SKILL.md 的 Install 段 clone 并构建源码仓"
+            "（npm install && npm run setup），然后设置 MALO_REPO=<源码仓路径> 或直接用源码仓里的 clients/python/malo_client.py")
     if not (repo / "package.json").is_file():
-        if os.environ.get("MALO_REPO", "").strip():
+        if override:
             raise MaloError(
                 f"无法拉起 malo daemon——MALO_REPO 指向的目录没有 package.json（{repo}），"
                 "请把它指向已 clone 并构建的 malo-browser 源码仓")
