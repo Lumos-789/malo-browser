@@ -55,13 +55,14 @@ export async function navigatePage(
   session.record("navigation.started", { url });
 
   let loadError: unknown = null;
+  const navStartedMs = Date.now();
   try {
     await session.driver.navigate(url, { timeoutMs: boundedTimeout });
   } catch (error) {
     loadError = error;
   }
 
-  const settle = await settleNavigation(session, boundedSettle);
+  const settle = await settleNavigation(session, boundedSettle, navStartedMs);
   const wc = session.stage.view.webContents;
   const state = session.navigationState;
   state.final_url = wc.getURL() || state.final_url;
@@ -112,8 +113,10 @@ export async function navigatePage(
 export async function settleNavigation(
   session: SessionInternals,
   maxMs: number,
+  navBaselineMs?: number,
 ): Promise<MaloNavigationDiagnostics["settle"]> {
   const started = Date.now();
+  let baselineMs = navBaselineMs ?? started;
   let lastUrl = "";
   let lastElements = -1;
   let stableSamples = 0;
@@ -133,9 +136,13 @@ export async function settleNavigation(
     ).catch(() => null);
     if (stamp) {
       if (stamp.url !== lastUrl || stamp.elements !== lastElements) {
+        const now = Date.now();
+        if (lastUrl !== "" && stamp.url !== lastUrl) {
+          baselineMs = now;
+        }
         lastUrl = stamp.url;
         lastElements = stamp.elements;
-        lastChangeMs = Date.now();
+        lastChangeMs = now;
         stableSamples = 0;
       } else {
         stableSamples += 1;
@@ -148,10 +155,11 @@ export async function settleNavigation(
       session.driver.lastLifecycleAt("networkAlmostIdle") ?? 0,
     );
     const elapsed = Date.now() - started;
-    const quietFor = Date.now() - Math.max(lastChangeMs, lastNetworkIdleMs, started);
+    const quietFor = Date.now() - Math.max(lastChangeMs, started);
+    const networkIdle = lastNetworkIdleMs >= baselineMs;
     const challenge = looksLikeChallengeUrl(lastUrl);
     const readyEnough = readyState === "complete" || readyState === "interactive";
-    if (elapsed >= 400 && quietFor >= 600 && readyEnough && (!challenge || domElements > 50)) {
+    if (networkIdle && elapsed >= 400 && quietFor >= 600 && readyEnough && (!challenge || domElements > 50)) {
       break;
     }
     if (elapsed >= 1_500 && readyState === "complete" && stableSamples >= 10) break;

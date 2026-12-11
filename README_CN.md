@@ -9,7 +9,7 @@
 把网页演示拆成 Stage（给观众看）和 Recorder（固定规格录制），不 fork 浏览器内核，
 演示流程用场景脚本编排，配 Director 控制台与本地控制 API。
 
-当前版本 0.4.3：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
+当前版本 0.5.0：无头录制、CDP 物理交互、覆盖层、1080p30 出片、
 证据文件、最小 `.app`，以及[agent 运行时](#malo-browseragent-运行时)。
 
 ## 安装
@@ -56,7 +56,7 @@ DSH 需要**预构建**安装包（直接从 Git 仓库装会缺编译产物 `ou
 都附带 `malo-browser-<版本>-dsh.tgz`：
 
 ```bash
-dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v0.4.3/malo-browser-0.4.3-dsh.tgz
+dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v0.5.0/malo-browser-0.5.0-dsh.tgz
 ```
 
 ### 环境要求

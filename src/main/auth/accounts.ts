@@ -18,6 +18,7 @@ const accountSchema = z
     submit_selector: z.string().min(1),
     success_selector: z.string().min(1).optional(),
     success_url: z.string().min(1).optional(),
+    profile: z.string().min(1).optional(),
   })
   .strict()
   .superRefine((account, ctx) => {
@@ -47,6 +48,7 @@ export type AccountProfile = {
   submitSelector: string;
   successSelector?: string;
   successUrl?: string;
+  profile?: string;
 };
 
 export type LoadAccountOptions = {
@@ -164,5 +166,6 @@ export async function loadAccountProfile(
     submitSelector: raw.submit_selector,
     successSelector: raw.success_selector,
     successUrl: raw.success_url,
+    ...(raw.profile !== undefined ? { profile: raw.profile } : {}),
   };
 }

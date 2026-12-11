@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DemoError } from "../../src/shared/errors";
 import { BrowserSession } from "../../src/main/malo/browser-session";
-import { navigatePage, validateUrl } from "../../src/main/malo/navigation";
+import { navigatePage, settleNavigation, validateUrl } from "../../src/main/malo/navigation";
 import type { SessionInternals } from "../../src/main/malo/session-internals";
 
 const refused = (raw: string): DemoError | null => {
@@ -223,5 +223,72 @@ describe("会话的导航闸门：页面自己发起的导航与服务端重定�
     expect(blocked[3].detail?.reason).toContain("URL 不允许包含 credentials");
     expect(session.eventsAfter(0).events.some((event) => event.type === "navigation.blocked")).toBe(false);
     await session.close();
+  });
+});
+
+describe("settleNavigation：消除 networkAlmostIdle 双重静默等待", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("静态页在 networkAlmostIdle 500ms 到达后约 600ms 返回，不叠加到 1100ms+", async () => {
+    vi.useFakeTimers();
+    const started = Date.now();
+    let idleAt: number | undefined;
+    const session = {
+      assertOpen: vi.fn(),
+      driver: {
+        evaluate: vi.fn(async () => ({ url: "https://example.com/", ready: "complete", elements: 42 })),
+        lastLifecycleAt: vi.fn(() => idleAt),
+      },
+    } as unknown as SessionInternals;
+
+    const pending = settleNavigation(session, 6_000);
+    await vi.advanceTimersByTimeAsync(500);
+    idleAt = Date.now();
+    await vi.advanceTimersByTimeAsync(200);
+    const result = await pending;
+
+    expect(result.waited_ms).toBeGreaterThanOrEqual(600);
+    expect(result.waited_ms).toBeLessThanOrEqual(750);
+    expect(Date.now() - started).toBeLessThan(800);
+  });
+
+  it("加载后 300ms / 500ms 继续改 DOM 的页面，仍在最后一次 DOM 变化之后至少等满 600ms", async () => {
+    for (const mutateAt of [300, 500]) {
+      vi.useFakeTimers();
+      const started = Date.now();
+      let elements = 20;
+      const session = {
+        assertOpen: vi.fn(),
+        driver: {
+          evaluate: vi.fn(async () => ({ url: "https://example.com/", ready: "complete", elements })),
+          lastLifecycleAt: vi.fn(() => started + 100),
+        },
+      } as unknown as SessionInternals;
+
+      const pending = settleNavigation(session, 6_000);
+      await vi.advanceTimersByTimeAsync(mutateAt);
+      elements = 80;
+      await vi.advanceTimersByTimeAsync(1_200);
+      const result = await pending;
+
+      expect(result.waited_ms).toBeGreaterThanOrEqual(mutateAt + 600);
+      expect(result.dom_elements).toBe(80);
+      vi.useRealTimers();
+    }
+  });
+
+  it("settle_ms: 0 立即返回且不采样页面", async () => {
+    vi.useFakeTimers();
+    const evaluate = vi.fn();
+    const session = {
+      assertOpen: vi.fn(),
+      driver: { evaluate, lastLifecycleAt: vi.fn(() => undefined) },
+    } as unknown as SessionInternals;
+
+    const result = await settleNavigation(session, 0);
+    expect(result.waited_ms).toBe(0);
+    expect(evaluate).not.toHaveBeenCalled();
   });
 });

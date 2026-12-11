@@ -210,6 +210,7 @@ describe("malo-browser tool manifest", () => {
     expect(session.snapshot).toHaveBeenCalledWith({
       max_chars: 100,
       max_items: 5,
+      max_total_chars: undefined,
       sections: undefined,
       frame_depth: undefined,
       max_frames: undefined,
@@ -547,9 +548,7 @@ describe("malo-browser tool manifest", () => {
     session.responses = vi.fn(async () => {
       throw new DemoError("E_CAPTURE_UNAVAILABLE", "Network.enable 失败：quota exceeded");
     });
-    await expect(invokeMaloTool("responses", {}, session)).rejects.toMatchObject({
-      code: "E_CAPTURE_UNAVAILABLE",
-    });
+    await expect(invokeMaloTool("responses", {}, session)).rejects.toMatchObject({ code: "E_CAPTURE_UNAVAILABLE" });
   });
 
   it("runs a step list in order and returns a bound report", async () => {
@@ -603,25 +602,11 @@ describe("malo-browser tool manifest", () => {
 
   it("rejects nested or session-control steps", async () => {
     const session = fakeSession();
-    for (const type of [
-      "run_steps",
-      "close",
-      "watch",
-      "login",
-      "profiles",
-      "network_capture",
-      "responses",
-    ]) {
-      await expect(
-        invokeMaloTool("run_steps", { steps: [{ type }] }, session),
-      ).rejects.toMatchObject({ code: "E_BAD_REQUEST" });
+    for (const type of ["run_steps", "close", "watch", "login", "profiles", "network_capture", "responses"]) {
+      await expect(invokeMaloTool("run_steps", { steps: [{ type }] }, session)).rejects.toMatchObject({ code: "E_BAD_REQUEST" });
     }
-    await expect(invokeMaloTool("run_steps", { steps: [] }, session)).rejects.toMatchObject({
-      code: "E_BAD_REQUEST",
-    });
-    await expect(
-      invokeMaloTool("run_steps", { steps: [{ type: "teleport" }] }, session),
-    ).rejects.toMatchObject({ code: "E_BAD_REQUEST" });
+    await expect(invokeMaloTool("run_steps", { steps: [] }, session)).rejects.toMatchObject({ code: "E_BAD_REQUEST" });
+    await expect(invokeMaloTool("run_steps", { steps: [{ type: "teleport" }] }, session)).rejects.toMatchObject({ code: "E_BAD_REQUEST" });
   });
 });
 
@@ -700,6 +685,7 @@ describe("malo-browser tool dispatch additions", () => {
     expect(session.snapshot).toHaveBeenCalledWith({
       max_chars: 8_000,
       max_items: 120,
+      max_total_chars: undefined,
       sections: ["widgets", "links"],
       frame_depth: undefined,
       max_frames: undefined,
@@ -741,6 +727,60 @@ describe("malo-browser tool dispatch additions", () => {
     expect(String((press.input_schema.properties.modifiers as { description?: string }).description)).toContain("Alt=1");
     const snapshot = MALO_TOOLS.find((tool) => tool.name === "snapshot")!;
     expect(snapshot.input_schema.properties.sections).toBeDefined();
+    expect(snapshot.input_schema.properties.max_total_chars).toMatchObject({
+      type: "integer",
+      minimum: 1000,
+      maximum: 200000,
+      default: 32000,
+    });
     expect(MALO_TOOLS).toHaveLength(27);
+  });
+
+  it("supports observe: false on actions and observe_steps: false on run_steps", async () => {
+    const session = fakeSession();
+    session.act = vi.fn(async (action: { type: string; observe?: boolean }) => ({
+      action: action.type as never,
+      detail: "ok",
+      observation: action.observe === false ? null : { url: "https://example.com", title: "T", body_text: "" } as never,
+    }));
+
+    const skipped = await invokeMaloTool("click", { selector: "#go", observe: false }, session);
+    expect(session.act).toHaveBeenCalledWith({ type: "click", selector: "#go", observe: false });
+    expect((skipped.result as { observation: unknown }).observation).toBeNull();
+    await expect(invokeMaloTool("click", { selector: "#go", observe: "false" }, session)).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+      message: expect.stringContaining("observe 必须是布尔值"),
+    });
+    const { result } = await invokeMaloTool(
+      "run_steps",
+      {
+        observe_steps: false,
+        steps: [
+          { type: "click", selector: "#a" },
+          { type: "press", key: "Tab", observe: true },
+          { type: "click", selector: "#b" },
+        ],
+      },
+      session,
+    );
+    const report = result as MaloRunReport;
+    expect(report.ok).toBe(true);
+    expect(report.steps.map((s) => (s.result as { observation: unknown }).observation)).toEqual([
+      null,
+      { url: "https://example.com", title: "T", body_text: "" },
+      { url: "https://example.com", title: "T", body_text: "" },
+    ]);
+  });
+
+  it("validates snapshot max_total_chars bounds", async () => {
+    const session = fakeSession();
+    await invokeMaloTool("snapshot", { max_total_chars: 16_000 }, session);
+    expect(session.snapshot).toHaveBeenCalledWith(expect.objectContaining({ max_total_chars: 16_000 }));
+    for (const bad of [999, 200_001, 1500.5]) {
+      await expect(invokeMaloTool("snapshot", { max_total_chars: bad }, session)).rejects.toMatchObject({
+        code: "E_BAD_REQUEST",
+        message: expect.stringContaining("max_total_chars"),
+      });
+    }
   });
 });

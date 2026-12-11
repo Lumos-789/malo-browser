@@ -346,6 +346,59 @@ describe("snapshot with iframes", () => {
       expect(MALO_TOOLS.find((item) => item.name === name)!.input_schema.properties).not.toHaveProperty("frame");
     }
   });
+
+  it("enforces max_total_chars across top-level sections and nested frames, marking total_truncated", async () => {
+    const heavyFrame = frame({
+      url: U1,
+      content: {
+        text: "f".repeat(4_000),
+        links: Array.from({ length: 20 }, (_, i) => ({
+          text: `frame-link-${i}`,
+          href: `http://127.0.0.1/${i}`,
+          selector: `#fl-${i}`,
+        })),
+        truncated: { text: false, links: false },
+      },
+    });
+    const s = session([element(0, 0, 100, 100, U1)], [heavyFrame]);
+    (s.driver.evaluate as ReturnType<typeof vi.fn>).mockImplementation(async (script: string) => {
+      if (script.includes('querySelectorAll("iframe")')) return [element(0, 0, 100, 100, U1)];
+      return {
+        url: "http://top/",
+        title: "top",
+        ready_state: "complete",
+        viewport: { width: 1280, height: 800, dpr: 1 },
+        scroll: { x: 0, y: 0, height: 800 },
+        text: "t".repeat(5_000),
+        text_length: 5_000,
+        headings: [],
+        links: Array.from({ length: 40 }, (_, i) => ({
+          text: `link-${i}-${"x".repeat(40)}`,
+          href: `http://127.0.0.1/item/${i}`,
+          selector: `#l-${i}`,
+        })),
+        buttons: [],
+        inputs: [],
+        selects: [],
+        forms: [],
+        tables: [],
+        landmarks: [],
+        interactive: [],
+        widgets: [],
+        frames: [],
+        dialogs: [],
+        messages: [],
+        truncated: { text: false, links: false },
+      };
+    });
+
+    const capped = await snapshotPage(s, { max_total_chars: 2_000 });
+    expect(JSON.stringify(capped).length).toBeLessThanOrEqual(2_000);
+    expect(capped.total_truncated).toBe(true);
+
+    const ample = await snapshotPage(s, { max_total_chars: 100_000 });
+    expect(ample.total_truncated).toBeUndefined();
+  });
 });
 
 describe("file upload inside an iframe", () => {

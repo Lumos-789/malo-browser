@@ -51,7 +51,7 @@ type SampleOverride = Partial<Sample> | ((info: { actionsSoFar: number }) => Par
 
 type PageState = {
   /** 页面上自动识别到的登录字段；调用方给的选择器覆盖优先于它 */
-  auto?: Fields;
+  auto?: Fields & { password_name?: string; unsafe_get?: boolean };
   /** 整个过程中都不变的页面状态 */
   url?: string;
   hasPassword?: boolean;
@@ -72,9 +72,13 @@ type PageState = {
   badSelectors?: string[];
 };
 
-// findLoginFields 把调用方给的选择器内联进页面脚本（const username = "#x" || pick([...])）
+// findLoginFields 把调用方给的选择器内联进页面脚本
 function override(script: string, name: keyof Fields): string {
-  const literal = new RegExp(`const ${name} = ("(?:[^"\\\\]|\\\\.)*") \\|\\|`).exec(script)?.[1];
+  const map: Record<keyof Fields, string> = { username: "givenUser", password: "givenPass", submit: "givenSubmit" };
+  const literal = (
+    new RegExp(`const ${map[name]} = ("(?:[^"\\\\]|\\\\.)*");`).exec(script) ??
+    new RegExp(`const ${name} = ("(?:[^"\\\\]|\\\\.)*") \\|\\|`).exec(script)
+  )?.[1];
   return literal ? (JSON.parse(literal) as string) : "";
 }
 
@@ -99,12 +103,37 @@ function fakeSession(state: PageState) {
     };
   };
   let afterReads = 0;
+  const navHandlers = new Map<string, Array<(event: { preventDefault(): void }, target: string) => void>>();
+  const webContents = {
+    getURL: () => LOGIN_URL,
+    on: vi.fn((event: string, listener: (event: { preventDefault(): void }, target: string) => void) => {
+      const list = navHandlers.get(event) ?? [];
+      list.push(listener);
+      navHandlers.set(event, list);
+    }),
+    off: vi.fn((event: string, listener: (event: { preventDefault(): void }, target: string) => void) => {
+      const list = navHandlers.get(event);
+      if (!list) return;
+      const idx = list.indexOf(listener);
+      if (idx >= 0) list.splice(idx, 1);
+    }),
+    fire(event: string, target: string) {
+      const ev = { preventDefault: vi.fn() };
+      for (const listener of [...(navHandlers.get(event) ?? [])]) listener(ev, target);
+      return ev;
+    },
+    listenerCount(event: string) {
+      return navHandlers.get(event)?.length ?? 0;
+    },
+  };
   const evaluate = vi.fn(async (script: string) => {
-    if (script.includes("const visible = (el) =>")) {
+    if (script.includes("const visible = (el) =>") && script.includes("unsafe_get")) {
       return {
         username: override(script, "username") || auto.username,
         password: override(script, "password") || auto.password,
         submit: override(script, "submit") || auto.submit,
+        password_name: auto.password_name ?? "password",
+        unsafe_get: auto.unsafe_get ?? false,
       };
     }
     // 选择器语法预检的页面脚本原样执行：假 document 只会解析选择器，点名的非法选择器让它像浏览器一样抛
@@ -135,13 +164,13 @@ function fakeSession(state: PageState) {
   const record = vi.fn();
   const session = {
     profile: "work",
-    stage: { view: { webContents: { getURL: () => LOGIN_URL } } },
+    stage: { view: { webContents } },
     driver: { evaluate },
     record,
     assertOpen: vi.fn(),
     touch: vi.fn(),
   } as unknown as SessionInternals;
-  return { session, evaluate, record };
+  return { session, evaluate, record, webContents };
 }
 
 const credentials = { username: "demo", password: "s3cret" };
@@ -380,14 +409,66 @@ describe("login：只剩密码模式", () => {
     expect(record.mock.calls.map(([type]) => type)).toEqual(["login.started"]);
   });
 
-  it("页面上找不到登录字段：不输入任何东西，reason 如实回报", async () => {
+  it("页面上找不到登录字段：不输入任何东西，credentials_used 为 false，reason 如实回报", async () => {
     const { session, evaluate } = fakeSession({ auto: { username: "", password: "", submit: "" } });
 
     const result = await runLogin(session, credentials);
 
-    expect(result).toMatchObject({ ok: false, reason: "login_fields_not_found", attempts: 0 });
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "login_fields_not_found",
+      credentials_used: false,
+      attempts: 0,
+    });
     expect(actions).toEqual([]);
     expect(evaluate).toHaveBeenCalledOnce();
+  });
+
+  it("显式 GET 登录表单且密码框带 name：提交前直接拒绝 unsafe_get_form，credentials_used 为 false", async () => {
+    const { session, record } = fakeSession({
+      auto: { username: "#user", password: "#pass", submit: "#submit", password_name: "password", unsafe_get: true },
+    });
+
+    const result = await runLogin(session, credentials);
+
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "unsafe_get_form",
+      credentials_used: false,
+      attempts: 0,
+    });
+    expect(actions).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("s3cret");
+    expect(JSON.stringify(record.mock.calls)).not.toContain("s3cret");
+  });
+
+  it("未写 method 的默认 GET 表单提交把密码带进 URL：will-navigate 拦截并回 unsafe_get_form，事件与结果零明文", async () => {
+    const { session, record, webContents } = fakeSession({ url: LOGIN_URL, hasPassword: true });
+    vi.mocked(executeAction).mockImplementationOnce(async (_s, action) => {
+      actions.push(action);
+      return "fill ok";
+    }).mockImplementationOnce(async (_s, action) => {
+      actions.push(action);
+      return "fill ok";
+    }).mockImplementationOnce(async (_s, action) => {
+      actions.push(action);
+      const navEvent = webContents.fire("will-navigate", "http://127.0.0.1/dashboard?username=demo&password=s3cret");
+      expect(navEvent.preventDefault).toHaveBeenCalledOnce();
+      return "click ok";
+    });
+
+    const result = await runLogin(session, credentials);
+
+    expect(result).toMatchObject({
+      ok: false,
+      reason: "unsafe_get_form",
+      credentials_used: true,
+      attempts: 0,
+    });
+    expect(webContents.listenerCount("will-navigate")).toBe(0);
+    expect(webContents.listenerCount("will-redirect")).toBe(0);
+    expect(JSON.stringify(result)).not.toContain("s3cret");
+    expect(JSON.stringify(record.mock.calls)).not.toContain("s3cret");
   });
 });
 
@@ -643,7 +724,7 @@ describe("login：报错判定只认这次提交之后出现的", () => {
     ).resolves.toMatchObject({ ok: false, reason: "login_error", attempts: 1 });
   });
 
-  it("采样脚本真的在页面上跑：报错文案按出现顺序取全、去重，文档身份取 performance.timeOrigin", async () => {
+  it("采样脚本真的在页面上跑：报错文案按出现顺序取全、去重，success_selector 只认可见元素，文档身份取 performance.timeOrigin", async () => {
     const { session, evaluate } = fakeSession({});
     const pending = runLogin(session, {
       ...credentials,
@@ -654,11 +735,23 @@ describe("login：报错判定只认这次提交之后出现的", () => {
     await vi.advanceTimersByTimeAsync(1_001);
     await pending;
     const script = evaluate.mock.calls.find(([call]) => isSampleScript(call))![0] as string;
-    const sample = (bodyText: string, options: { timeOrigin: number; found: string[] } = { timeOrigin: 7.5, found: [] }) =>
+    const node = (hidden = false) => ({
+      hidden,
+      getBoundingClientRect: () => (hidden ? { width: 0, height: 0 } : { width: 100, height: 24 }),
+    });
+    const sample = (
+      bodyText: string,
+      options: { timeOrigin: number; found: string[]; hidden?: string[] } = { timeOrigin: 7.5, found: [] },
+    ) =>
       vm.runInNewContext(script, {
+        getComputedStyle: (el: { hidden?: boolean }) => ({
+          display: el.hidden ? "none" : "block",
+          visibility: "visible",
+        }),
         document: {
           body: { innerText: bodyText },
-          querySelector: (selector: string) => (options.found.includes(selector) ? {} : null),
+          querySelector: (selector: string) =>
+            options.found.includes(selector) ? node((options.hidden ?? []).includes(selector)) : null,
         },
         location: { href: "http://127.0.0.1/login" },
         performance: { timeOrigin: options.timeOrigin },
@@ -683,6 +776,9 @@ describe("login：报错判定只认这次提交之后出现的", () => {
       has_password: true,
       success: true,
       error_selector: true,
+    });
+    expect(sample("ok", { timeOrigin: 9.25, found: ["#ok"], hidden: ["#ok"] })).toMatchObject({
+      success: false,
     });
   });
 });

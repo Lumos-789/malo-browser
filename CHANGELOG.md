@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+安全加固、性能与上下文预算优化、多消费方隔离及零密钥账户预检；工具清单（27 个）、事件名与能力清单不变。
+
+- **`login` 拦截 GET 表单密码泄露，修正 `credentials_used` 与 `success_selector` 可见性契约。**此前密码框带 `name` 且表单以 `GET` 提交时，明文密码会被序列化进 URL 查询串并进入 `final_url`、`events.jsonl`、会话摘要与浏览器历史；现提交前检测到显式 `method="get"`（含按钮 `formmethod="get"`）且密码框带 `name` 时直接拒绝（`ok: false, reason: "unsafe_get_form", credentials_used: false`），同时在登录期间挂载 `will-navigate` / `will-redirect` 拦截器拦下任何未写 `method`（HTML 默认 GET 且未被页面脚本 `preventDefault`）或重定向把密码带进 URL 的导航，保持单页应用 `<form onSubmit>` 零影响。`credentials_used` 改为如实反映是否真的向页面输入了凭据（未找到登录框或提交前被拒时为 `false`）；`success_selector` 改为要求匹配元素实际可见（不再把常驻 `display:none` 的隐藏节点误判为已登录）。
+- **消除 `navigate` 双重静默等待与 Python 客户端冷启动轮询延迟，补足客户端超时余量。**`settleNavigation` 将 `networkAlmostIdle` 从静默计时起点改为就绪布尔条件，`quietFor` 从最后一次 DOM 变化或导航开始起算，静态页 `waited_ms` 从约 1.12 秒降至约 600–700 毫秒，而加载后继续改 DOM 的页面仍等待最后一次变化后满 600 毫秒。`malo_client.py` 冷启动轮询从固定睡 1.5 秒改为自适应退避（`0.1s` → `0.25s` → `0.5s`）；基础长操作超时上调至 `130.0s` 并按入参 `timeout_ms` / `ms` 自动附加余量，避免 `120000ms` 顶格等待在服务端正常返回前先触发客户端 socket 超时。
+- **动作后观测开关（`observe` / `observe_steps`）与 `snapshot` 总字符预算（`max_total_chars`）。**全部 14 个动作工具新增可选布尔参数 `observe`（默认 `true`；设为 `false` 时跳过动作后轻量页面观测并返回 `observation: null`）；`run_steps` 新增 `observe_steps`（默认 `true`；设为 `false` 时中间动作步骤默认跳过观测，仅最后一步或显式 `observe: true` 的步骤执行观测）。`snapshot` 新增 `max_total_chars`（默认 `32000`，范围 `1000`–`200000`），跨全部分区与嵌套 iframe 快照限制序列化总体积，超预算时自动裁剪末尾内容并标记 `total_truncated: true`。
+- **独立 `broker_file` 冷启动端口隔离与零密钥账户/状态预检 CLI。**`ensure_daemon` / `acquire_lease` / `open_session` 新增显式 `daemon_port` 参数：对尚未运行的非默认 `broker_file`，未传 `daemon_port`（且 broker 文件未记录独立端口）时直接 fail-loud 提示传入 `daemon_port` 或手动带端口启动，杜绝静默落回并占住默认端口 `7410`。`malo_client.py` 新增 `list_accounts()`、`daemon_status()` 及命令行入口（`python3 clients/python/malo_client.py accounts --json`、`status --json`），校验仓库外账户文件权限与同源约束，仅输出账户 ID、域名、profile 与 `has_username` / `has_password` 布尔就绪态，绝不暴露任何密钥或 token。
+- **仓库根 `marketplace.json` 图标改为相对路径 `./assets/malo-browser/icon.png`**，与仓库验收闸对齐。
+
 ## 0.4.3
 
 Codex 插件完整兼容与三端安装指引收口；浏览器运行时行为、工具清单（27 个）、事件名与能力清单不变。

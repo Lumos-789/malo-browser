@@ -358,14 +358,15 @@ class TransportTests(ClientCase):
             malo._default_call_timeout("run_steps", {"steps": [
                 {"type": "click"}, {"type": "sleep", "ms": 2000},
                 {"type": "wait_for", "timeout_ms": 3000}, {"type": "assert"},
-                {"type": "navigate", "timeout_ms": 40_000, "settle_ms": 5_000}]}),
-            15 + 2 + 3 + 5 + 45 + 30)
-        self.assertEqual(malo._default_call_timeout("snapshot", {}), 120)
+                {"type": "navigate", "timeout_ms": 80_000, "settle_ms": 5_000}]}),
+            15 + 2 + 3 + 5 + 85 + 30)
+        self.assertEqual(malo._default_call_timeout("snapshot", {}), 130)
+        self.assertEqual(malo._default_call_timeout("custom_wait", {"timeout_ms": 150_000}), 160)
         # 非法类型 / None / inf / nan 不会在客户端抛 TypeError/ValueError，回退默认值交给服务端报 400
-        self.assertEqual(malo._default_call_timeout("navigate", {"timeout_ms": None, "settle_ms": "bad"}), 120)
-        self.assertEqual(malo._default_call_timeout("wait_for", {"timeout_ms": float("inf")}), 120)
-        self.assertEqual(malo._default_call_timeout("sleep", {"ms": float("nan")}), 120)
-        self.assertEqual(malo._default_call_timeout("run_steps", {"steps": 123}), 120)
+        self.assertEqual(malo._default_call_timeout("navigate", {"timeout_ms": None, "settle_ms": "bad"}), 130)
+        self.assertEqual(malo._default_call_timeout("wait_for", {"timeout_ms": float("inf")}), 130)
+        self.assertEqual(malo._default_call_timeout("sleep", {"ms": float("nan")}), 130)
+        self.assertEqual(malo._default_call_timeout("run_steps", {"steps": 123}), 130)
         self.assertEqual(malo._default_call_timeout("login", {"timeout_ms": True}), 60)
 
 
@@ -485,7 +486,7 @@ class DaemonStartupTests(ClientCase):
     def test_a_full_repo_plugin_cache_copy_with_package_json_still_refuses_to_spawn(self):
         # Codex/ZCode/DSH 插件缓存目录即使带 package.json 也不允许拉起，也不触发版本对账杀掉活着的旧 daemon
         for rel in (
-            Path(".codex/plugins/cache/malo-browser/0.4.3"),
+            Path(".codex/plugins/cache/malo-browser/0.5.0"),
             Path(".dsh/profiles/web/node_modules/malo-browser"),
         ):
             cache_copy = Path(self.tmp.name) / rel
@@ -502,7 +503,7 @@ class DaemonStartupTests(ClientCase):
                 with self.assertRaisesRegex(malo.MaloError, "MALO_REPO 指向了插件缓存目录"):
                     REAL_SPAWN(cache_copy / "broker.json", cache_copy / "daemon.log")
         # 活着的旧 daemon 不会被带 package.json 的插件缓存副本停掉
-        codex_cache = Path(self.tmp.name) / ".codex" / "plugins" / "cache" / "malo-browser" / "0.4.3"
+        codex_cache = Path(self.tmp.name) / ".codex" / "plugins" / "cache" / "malo-browser" / "0.5.0"
         self.daemon.version = "0.4.2"
         self.daemon.broker_file(self.broker_file)
         with mock.patch.object(malo, "MALO_REPO", codex_cache), mock.patch("os.kill") as kill:
@@ -619,6 +620,50 @@ class DaemonStartupTests(ClientCase):
                 mock.patch.object(malo, "_port_open", return_value=True):
             with self.assertRaisesRegex(malo.MaloError, "没有 broker token（不是 malo daemon，或文件损坏），不拉起也不复用"):
                 malo.ensure_daemon()
+
+    def test_custom_broker_cold_start_requires_explicit_daemon_port_and_forwards_it(self):
+        fresh_custom = Path(self.tmp.name) / "isolated" / "broker.json"
+        with mock.patch.object(malo, "_port_open", return_value=False):
+            with self.assertRaisesRegex(malo.MaloClientError, "daemon_port"):
+                malo.ensure_daemon(broker_file=fresh_custom)
+        for bad_port in (0, -1, 70000, True, "7530"):
+            with self.assertRaises(ValueError):
+                malo.ensure_daemon(broker_file=fresh_custom, daemon_port=bad_port)  # type: ignore[arg-type]
+
+        repo = self.fake_repo()
+        electron = self.install_electron_package(repo)
+        self.download_electron_binary(electron)
+        (repo / "out" / "main").mkdir(parents=True)
+        (repo / "out" / "main" / "index.js").write_text("")
+        captured = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            self.daemon.broker_file(fresh_custom)
+
+        with mock.patch.object(malo, "MALO_REPO", repo), \
+                mock.patch.object(malo, "_port_open", return_value=False), \
+                mock.patch.object(malo, "_spawn_daemon", wraps=REAL_SPAWN), \
+                mock.patch.object(malo.subprocess, "Popen", side_effect=fake_popen):
+            info = malo.ensure_daemon(broker_file=fresh_custom, daemon_port=7540)
+        self.assertIn("--daemon-port=7540", captured["cmd"])
+        self.assertEqual(info["token"], BROKER_TOKEN)
+
+    def test_wait_ready_uses_adaptive_fast_polling(self):
+        sleeps = []
+        ready_broker = Path(self.tmp.name) / "fast" / "broker.json"
+        ready_broker.parent.mkdir(parents=True)
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) == 2:
+                self.daemon.broker_file(ready_broker)
+
+        with mock.patch.object(malo.time, "sleep", side_effect=fake_sleep):
+            info = malo._wait_ready(ready_broker, 5.0, None, ready_broker.parent / "daemon.log", lambda: None)
+        self.assertEqual(info["token"], BROKER_TOKEN)
+        self.assertEqual(len(sleeps), 2)
+        self.assertTrue(all(step <= 0.11 for step in sleeps), f"expected 0.1s fast polling, got {sleeps}")
 
 
 class ImportGuardTests(unittest.TestCase):

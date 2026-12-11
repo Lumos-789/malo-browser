@@ -28,6 +28,8 @@ export function isSnapshotSection(value: unknown): value is SnapshotSection {
 export type SnapshotInput = {
   max_chars?: number;
   max_items?: number;
+  /** 整份快照（含各分区与 iframe 嵌套快照）的总序列化字符预算，默认 32000（1000–200000）。 */
+  max_total_chars?: number;
   /** 只采集并列出这些分区；不给 = 全部。没被点名的分区返回空数组。 */
   sections?: SnapshotSection[];
   /** 读取几层 iframe 里的内容，默认 1（只读直接挂在页面上的）；0 = 只列出 iframe 不读内容。 */
@@ -39,7 +41,13 @@ export type SnapshotInput = {
 export type SnapshotOptions = SnapshotInput & { maxChars?: number; maxItems?: number };
 
 /** iframe 列表在主进程里列（要算坐标），页面脚本不采集这一项。 */
-export const SNAPSHOT_LIMITS = { frameDepth: 3, maxFrames: 50 } as const;
+export const SNAPSHOT_LIMITS = {
+  frameDepth: 3,
+  maxFrames: 50,
+  defaultTotalChars: 32_000,
+  minTotalChars: 1_000,
+  maxTotalChars: 200_000,
+} as const;
 
 export type SnapshotLimits = {
   maxChars: number;
@@ -347,6 +355,123 @@ async function snapshotFrames(
   return truncated ? { frames, frames_truncated: true } : { frames };
 }
 
+const BUDGET_LIST_SECTIONS = [
+  "interactive",
+  "tables",
+  "widgets",
+  "links",
+  "landmarks",
+  "forms",
+  "selects",
+  "buttons",
+  "inputs",
+  "headings",
+  "dialogs",
+  "messages",
+] as const;
+
+export function totalCharsLimit(raw: number | undefined): number {
+  return Math.max(
+    SNAPSHOT_LIMITS.minTotalChars,
+    Math.min(SNAPSHOT_LIMITS.maxTotalChars, Math.floor(raw ?? SNAPSHOT_LIMITS.defaultTotalChars)),
+  );
+}
+
+function trimListToFit<T>(items: T[], excess: number): { kept: T[]; saved: number } {
+  if (items.length === 0 || excess <= 0) return { kept: items, saved: 0 };
+  let saved = 0;
+  let end = items.length;
+  while (end > 0 && saved < excess) {
+    end -= 1;
+    saved += JSON.stringify(items[end]).length + (end > 0 ? 1 : 0);
+  }
+  return { kept: items.slice(0, end), saved };
+}
+
+function safeSliceText(text: string, maxUnits: number): string {
+  let keep = Math.max(0, Math.min(text.length, maxUnits));
+  if (keep > 0) {
+    const code = text.charCodeAt(keep - 1);
+    if (code >= 0xd800 && code <= 0xdbff) keep -= 1;
+  }
+  return text.slice(0, keep);
+}
+
+function trimDocToBudget(doc: MaloSnapshot, excess: number): number {
+  let remaining = excess;
+  if (typeof doc.text === "string" && doc.text.length > 0 && remaining > 0) {
+    const sliced = safeSliceText(doc.text, doc.text.length - remaining);
+    const cut = doc.text.length - sliced.length;
+    if (cut > 0) {
+      doc.text = sliced;
+      if (doc.truncated) doc.truncated.text = true;
+      remaining -= cut;
+    }
+  }
+  for (const key of BUDGET_LIST_SECTIONS) {
+    if (remaining <= 0) break;
+    const list = doc[key] as unknown[] | undefined;
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const { kept, saved } = trimListToFit(list, remaining);
+    if (kept.length < list.length) {
+      (doc as Record<string, unknown>)[key] = kept;
+      if (doc.truncated) doc.truncated[key] = true;
+      remaining -= saved;
+    }
+  }
+  return excess - Math.max(0, remaining);
+}
+
+export function enforceSnapshotBudget(snapshot: MaloSnapshot, maxTotalChars: number): MaloSnapshot {
+  let size = JSON.stringify(snapshot).length;
+  if (size <= maxTotalChars) return snapshot;
+  snapshot.total_truncated = true;
+  size = JSON.stringify(snapshot).length;
+
+  if (Array.isArray(snapshot.frames)) {
+    for (let i = snapshot.frames.length - 1; i >= 0 && size > maxTotalChars; i -= 1) {
+      const frame = snapshot.frames[i];
+      if (!frame.content) continue;
+      trimDocToBudget(frame.content, size - maxTotalChars);
+      size = JSON.stringify(snapshot).length;
+      if (size > maxTotalChars) {
+        snapshot.frames_truncated = true;
+        delete frame.content;
+        size = JSON.stringify(snapshot).length;
+      }
+    }
+  }
+
+  if (size > maxTotalChars) {
+    trimDocToBudget(snapshot, size - maxTotalChars);
+    size = JSON.stringify(snapshot).length;
+  }
+
+  if (size > maxTotalChars && Array.isArray(snapshot.frames) && snapshot.frames.length > 0) {
+    snapshot.frames_truncated = true;
+    size = JSON.stringify(snapshot).length;
+    const { kept } = trimListToFit(snapshot.frames, size - maxTotalChars);
+    if (kept.length < snapshot.frames.length) {
+      snapshot.frames = kept;
+      size = JSON.stringify(snapshot).length;
+    }
+  }
+
+  // 兜底收敛循环：标志位新增或 JSON 转义字符膨胀导致的残余超额继续裁剪直到严格 <= maxTotalChars
+  while (size > maxTotalChars) {
+    const before = size;
+    trimDocToBudget(snapshot, size - maxTotalChars);
+    size = JSON.stringify(snapshot).length;
+    if (size > maxTotalChars && Array.isArray(snapshot.frames) && snapshot.frames.length > 0) {
+      snapshot.frames_truncated = true;
+      snapshot.frames.pop();
+      size = JSON.stringify(snapshot).length;
+    }
+    if (size >= before) break;
+  }
+  return snapshot;
+}
+
 export async function snapshotPage(
   session: SessionInternals,
   input: SnapshotInput = {},
@@ -362,6 +487,7 @@ export async function snapshotPage(
   if (limits.sections === null || limits.sections.includes("frames")) {
     Object.assign(snapshot, await snapshotFrames(session, limits, input));
   }
+  enforceSnapshotBudget(snapshot, totalCharsLimit(input.max_total_chars));
   session.record("observe.snapshot", {
     sections: limits.sections,
     frames: snapshot.frames.length,
@@ -369,6 +495,7 @@ export async function snapshotPage(
     buttons: snapshot.buttons.length,
     inputs: snapshot.inputs.length,
     text_length: snapshot.text_length,
+    total_truncated: snapshot.total_truncated ?? false,
   });
   return snapshot;
 }

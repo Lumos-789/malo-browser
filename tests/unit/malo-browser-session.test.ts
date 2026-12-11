@@ -371,6 +371,14 @@ describe("BrowserSession 弹窗", () => {
     // 没有弹窗的动作不带这个字段
     driverOf().evaluate.mockResolvedValue(ASSERT_STATE);
     expect(await session.act({ type: "sleep", ms: 0 })).not.toHaveProperty("popup");
+    // observe: false 时跳过动作后页面求值，observation 返回 null
+    driverOf().evaluate.mockClear();
+    const silent = await session.act({ type: "sleep", ms: 0, observe: false });
+    expect(silent.observation).toBeNull();
+    expect(driverOf().evaluate).not.toHaveBeenCalled();
+    await expect(session.act({ type: "sleep", ms: 0, observe: "no" as unknown as boolean })).rejects.toMatchObject({
+      code: "E_BAD_REQUEST",
+    });
     await session.close();
   });
 

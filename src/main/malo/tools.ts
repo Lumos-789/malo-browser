@@ -197,6 +197,12 @@ export async function invokeMaloTool(
       result = await session.snapshot({
         max_chars: readInteger(args, "max_chars", 8_000, 0, 30_000),
         max_items: readInteger(args, "max_items", 120, 1, 500),
+        max_total_chars: readOptionalInteger(
+          args,
+          "max_total_chars",
+          SNAPSHOT_LIMITS.minTotalChars,
+          SNAPSHOT_LIMITS.maxTotalChars,
+        ),
         sections: readSections(args.sections),
         frame_depth: readOptionalInteger(args, "frame_depth", 0, SNAPSHOT_LIMITS.frameDepth),
         max_frames: readOptionalInteger(args, "max_frames", 0, SNAPSHOT_LIMITS.maxFrames),
@@ -290,7 +296,12 @@ export async function invokeMaloTool(
     }
     case "run_steps": {
       const steps = readSteps(args.steps);
-      result = await runSteps(steps, readBoolean(args, "stop_on_failure", true), session);
+      result = await runSteps(
+        steps,
+        readBoolean(args, "stop_on_failure", true),
+        readBoolean(args, "observe_steps", true),
+        session,
+      );
       break;
     }
     case "watch":
@@ -338,6 +349,7 @@ export async function invokeMaloTool(
     case "wait_for":
     case "history":
     case "sleep":
+      if (args.observe !== undefined) readBoolean(args, "observe", true);
       result = await session.act({ ...args, type: tool } as MaloAction);
       break;
     default:
@@ -414,16 +426,29 @@ function readSteps(raw: unknown): RunStep[] {
 async function runSteps(
   steps: RunStep[],
   stopOnFailure: boolean,
+  observeSteps: boolean,
   session: MaloToolSession,
 ): Promise<MaloRunReport> {
   const startedAt = new Date();
   const results: MaloRunStepResult[] = [];
   let failedStep: number | null = null;
+  let lastActionIndex = -1;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    if (MALO_ACTION_TOOLS.has(steps[i].type)) {
+      lastActionIndex = i;
+      break;
+    }
+  }
   for (let index = 0; index < steps.length; index += 1) {
     const step = steps[index];
+    const isFinalAction = index === lastActionIndex;
+    const stepArgs =
+      !observeSteps && !isFinalAction && MALO_ACTION_TOOLS.has(step.type) && step.args.observe === undefined
+        ? { ...step.args, observe: false }
+        : step.args;
     const started = Date.now();
     try {
-      const invocation = await invokeMaloTool(step.type, step.args, session);
+      const invocation = await invokeMaloTool(step.type, stepArgs, session);
       results.push({
         index,
         type: step.type,

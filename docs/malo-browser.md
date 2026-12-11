@@ -31,7 +31,7 @@ Python 客户端 `clients/python/malo_client.py` 会在 daemon 不在时自动�
   "endpoint": "http://127.0.0.1:7410",
   "token": "<broker-token>",
   "pid": 1234,
-  "version": "0.4.3",
+  "version": "0.5.0",
   "features": ["observe.screenshot_clip", "lease.holder", "lease.holder_exit"]
 }
 ```
@@ -88,7 +88,7 @@ daemon 的日志走 stderr；经 Python 客户端拉起时追加到 `<data-dir>/
 
 `/health`（broker 与每个 lease 都有）、`broker.json`、以及 `POST /v1/leases` 的响应都带：
 
-- `version`：包版本，例如 `0.4.3`
+- `version`：包版本，例如 `0.5.0`
 - `features`：能力清单，随工具 schema 自动推导（`observe.screenshot_clip`、`lease.holder`、
   `lease.holder_exit` = 持有者进程退出即回收租约）
 - `ttl_seconds`（仅租约响应）：本 daemon 的租约 TTL
@@ -145,11 +145,11 @@ electron . --mode=daemon --data-dir=/tmp/malo-dev \
 ```
 
 `broker.json` 落在 data-dir 里，所以客户端按各自的 broker 文件找各自的 daemon，互不干扰
-（Python 客户端传 `broker_file=`）。这个 daemon 要像上面这样先手动带端口启动：Python 客户端只按
-broker 文件找 daemon，自己拉起时用默认端口（或该 broker 文件里上次记下的端口），没法替你指定别的端口。
-`--mode`、`--data-dir`、`--daemon-port` 这三个参数由客户端自己管理（`--data-dir` 取 `broker_file` 所在的
-目录），不能通过 `daemon_args=` / `MALO_DAEMON_ARGS` 传入，传了直接报 `ValueError`；其余参数（如
-`--proxy-server=`）照常可以传。
+（Python 客户端传 `broker_file=`）。若该独立 daemon 尚未启动，Python 客户端要求显式传入
+`daemon_port=<port>`（或像上面那样先手动带端口启动），否则拒绝冷启动，避免静默落回并占住默认端口
+`7410`。`--mode`、`--data-dir`、`--daemon-port` 这三个参数由客户端自己管理（`--data-dir` 取
+`broker_file` 所在的目录，端口走 `daemon_port=`），不能通过 `daemon_args=` / `MALO_DAEMON_ARGS`
+传入，传了直接报 `ValueError`；其余参数（如 `--proxy-server=`）照常可以传。
 
 ### CDP 调试口
 

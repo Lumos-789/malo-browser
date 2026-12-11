@@ -64,6 +64,8 @@ landmark、可交互元素（带选择器与矩形）、role 组件、iframe、d
 
 - `sections`：只采集点名的分区，没点名的返回空数组。分区名：`text`、`headings`、`links`、`buttons`、
   `inputs`、`selects`、`forms`、`tables`、`landmarks`、`interactive`、`widgets`、`frames`、`dialogs`、`messages`。
+- `max_total_chars`：整份快照（跨所有分区与嵌套 iframe 快照）的序列化总字符预算，默认 `32000`
+  （范围 `1000`–`200000`）。触及上限时自动裁剪末尾条目与正文，并标记 `total_truncated: true`（被裁的分区同步置 `truncated.<section> = true` 或 `frames_truncated = true`），防止复杂页面一次性冲爆上下文窗口。
 - `widgets`：靠 role 表达语义的自定义组件（tab、option、menuitem、switch、checkbox、radio、link、treeitem、
   combobox、slider、spinbutton），带 `selected` / `checked` / `expanded` / `disabled`。
 - `frames`：页面上所有看得见的 iframe（祖先也看得见才算），按文档顺序展平编号。每项带
@@ -89,13 +91,14 @@ session `artifacts/` 下的失败截图（截图超过截止时间没拿到时�
 
 `run_steps` 把一串工具调用交给 daemon 顺序执行，默认遇错即停（`stop_on_failure: false` 可继续），把每一步
 的结果与错误写进 session `artifacts/` 下的 run report，返回 `{ ok, step_count, failed_step, steps, report_path }`。
+传 `observe_steps: false`（默认 `true`）时，中间动作步骤默认跳过动作后轻量观测（`observation: null`），只在最后一步（或显式带 `observe: true` 的步骤）采集观测，大幅降低多步批量的耗时与上下文体积。
 `run_steps`、`watch`、`login`、`profiles`、`close`、`network_capture`、`responses` 不能嵌进 `run_steps`
 （响应体永远不进 run report）。
 
 ## 操作页面
 
-每个动作返回 `{ action, detail, observation, popup? }`：`detail` 是一句话结果，`observation` 是动作后的轻量
-页面状态，`popup` 在这个动作触发了 `window.open` 时出现。动作失败时另在 `artifacts/` 落一张失败截图；截图
+每个动作返回 `{ action, detail, observation, popup? }`：`detail` 是一句话结果，`observation` 默认是动作后的轻量
+页面状态（传 `observe: false` 可跳过动作后观测并返回 `observation: null`），`popup` 在这个动作触发了 `window.open` 时出现。动作失败时另在 `artifacts/` 落一张失败截图；截图
 同样带 3000 ms 的截止时间，没拿到就不带 `screenshotPath`，动作照常带着原错误返回（导航失败的证据截图同理）。
 
 - `click`：按选择器、可见文本或坐标点击；`button`（左 / 中 / 右）、`click_count`（1–3）。
@@ -165,7 +168,12 @@ curl -X POST http://127.0.0.1:7411/v1/sessions/$SESSION_ID/tools/login \
 - 自动识别用户名、密码和提交按钮，可用 `username_selector`、`password_selector`、`submit_selector` 覆盖。
 - 五个 `*_selector`（上述三个加 `success_selector`、`error_selector`）在填凭据之前先做一次语法预检：
   任何一个非法即 400 `E_BAD_REQUEST` 并点名是哪个字段，页面不被碰、不记 `login.started`。
-- 页面自己判定成功时 `reason=success`：给了 `success_selector` 就只看它，给了 `success_url_contains`
+- **GET 表单防泄露**：密码框带 `name` 且所在 `<form>`（或提交按钮 `formmethod`）显式走 `GET` 时，提交前直接拒绝
+  （`ok: false, reason: "unsafe_get_form", credentials_used: false`）；对未写 `method`（HTML 默认 GET）且页面脚本未
+  `preventDefault()` 的原生 GET 提交或重定向，在导航提交前拦截并回 `reason: "unsafe_get_form"`，密码绝不进入地址栏、
+  `final_url`、`events.jsonl`、会话摘要或浏览器历史。`credentials_used` 如实反映本次调用是否真的向页面输入了凭据
+  （找不到登录框或提交前被拒时为 `false`）。
+- 页面自己判定成功时 `reason=success`：给了 `success_selector` 就只看它（匹配元素须可见），给了 `success_url_contains`
   就只看 URL，两者都没给才退回启发式——密码框消失，且 URL 变了或页面出现退出登录等文本（密码框还在、
   只改了地址不算成功）。只把表单藏起来、密码框还留在 DOM 里的单页应用，启发式认不出，这种页面请给
   `success_selector` 或 `success_url_contains`。

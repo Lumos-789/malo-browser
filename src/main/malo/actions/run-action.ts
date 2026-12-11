@@ -83,13 +83,16 @@ export async function runAction(
   timeoutMs: number,
 ): Promise<MaloActionResult> {
   session.assertOpen();
+  if (action.observe !== undefined && typeof action.observe !== "boolean") {
+    throw new DemoError("E_BAD_REQUEST", "observe 必须是布尔值");
+  }
   session.touch();
   const boundedTimeout = Math.max(100, Math.min(120_000, Math.floor(timeoutMs)));
   session.record("action.started", { action: action.type });
   const popupBefore = session.popupSeq;
   try {
     const detail = await executeAction(session, action, boundedTimeout);
-    const observation = await observePage(session, "light", 2_000);
+    const observation = action.observe === false ? null : await observePage(session, "light", 2_000);
     session.record("action.completed", { action: action.type, detail });
     // 这个动作触发了 window.open：把目标地址带回给 agent（被拦下，或 adopt 模式下已在当前页面打开）
     const popup = session.popupSeq === popupBefore ? {} : { popup: session.lastPopup ?? undefined };

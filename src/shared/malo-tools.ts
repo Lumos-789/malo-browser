@@ -22,6 +22,14 @@ const FRAME_TARGET_PROPERTIES = {
   },
 } as const;
 
+const ACTION_OBSERVE_PROPERTY = {
+  observe: {
+    type: "boolean",
+    default: true,
+    description: "Run a post-action light observation (default true). Set false to skip it and return observation: null.",
+  },
+} as const;
+
 export const MALO_TOOLS: MaloToolDefinition[] = [
   {
     name: "navigate",
@@ -69,6 +77,14 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
       properties: {
         max_chars: { type: "integer", minimum: 0, maximum: 30000, default: 8000 },
         max_items: { type: "integer", minimum: 1, maximum: 500, default: 120 },
+        max_total_chars: {
+          type: "integer",
+          minimum: 1000,
+          maximum: 200000,
+          default: 32000,
+          description:
+            "Total serialized character budget across all sections and nested iframe snapshots (default 32000). Sets total_truncated: true when trimmed.",
+        },
         sections: {
           type: "array",
           items: { type: "string" },
@@ -116,6 +132,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         button: { type: "string", enum: ["left", "middle", "right"], default: "left" },
         click_count: { type: "integer", minimum: 1, maximum: 3, default: 1 },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       additionalProperties: false,
     },
@@ -136,6 +153,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
           description: "Read the value back after filling. Turn off only for pages that rewrite input.",
         },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["selector", "text"],
       additionalProperties: false,
@@ -153,6 +171,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         to_x: { type: "number" },
         to_y: { type: "number" },
         steps: { type: "integer", minimum: 1, maximum: 100, default: 12 },
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["from_x", "from_y", "to_x", "to_y"],
       additionalProperties: false,
@@ -173,6 +192,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
           description: "Absolute paths on the host running the browser.",
         },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["selector", "files"],
       additionalProperties: false,
@@ -193,6 +213,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
           default: 0,
           description: "Bitmask, add the keys you want: Alt=1, Ctrl=2, Meta/Cmd=4, Shift=8.",
         },
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["key"],
       additionalProperties: false,
@@ -207,6 +228,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
       properties: {
         text: { type: "string", maxLength: 5000 },
         delay_ms: { type: "integer", minimum: 0, maximum: 1000, default: 0 },
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["text"],
       additionalProperties: false,
@@ -222,6 +244,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         x: { type: "number" },
         y: { type: "number" },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       additionalProperties: false,
     },
@@ -236,6 +259,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         value: { type: "string" },
         label: { type: "string" },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["selector"],
       additionalProperties: false,
@@ -249,6 +273,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
       properties: {
         selector: { type: "string" },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["selector"],
       additionalProperties: false,
@@ -266,6 +291,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         x: { type: "number", description: "Wheel position in viewport coordinates (give both x and y)." },
         y: { type: "number" },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       additionalProperties: false,
     },
@@ -278,6 +304,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
       properties: {
         selector: { type: "string" },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["selector"],
       additionalProperties: false,
@@ -312,6 +339,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
         state: { type: "string", enum: ["attached", "visible", "hidden"], default: "visible" },
         timeout_ms: { type: "integer", minimum: 0, maximum: 120000, default: 10000 },
         ...FRAME_TARGET_PROPERTIES,
+        ...ACTION_OBSERVE_PROPERTY,
       },
       additionalProperties: false,
     },
@@ -352,6 +380,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
       type: "object",
       properties: {
         action: { type: "string", enum: ["back", "forward", "reload"] },
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["action"],
       additionalProperties: false,
@@ -374,6 +403,12 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
           },
         },
         stop_on_failure: { type: "boolean", default: true },
+        observe_steps: {
+          type: "boolean",
+          default: true,
+          description:
+            "When false, intermediate action steps default to observe: false and only the final action step (or a step with explicit observe: true) runs a post-action observation.",
+        },
       },
       required: ["steps"],
       additionalProperties: false,
@@ -386,6 +421,7 @@ export const MALO_TOOLS: MaloToolDefinition[] = [
       type: "object",
       properties: {
         ms: { type: "integer", minimum: 0, maximum: 120000 },
+        ...ACTION_OBSERVE_PROPERTY,
       },
       required: ["ms"],
       additionalProperties: false,

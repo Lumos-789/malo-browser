@@ -71,17 +71,28 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
 
   let attempts = 0;
   let waitReason = "timeout";
+  let credentialsUsed = false;
+  let passwordName: string | undefined;
   let beforeSubmit: LoginSample | null = null;
+  let detachLeakGuard: () => void = () => undefined;
   try {
     const fields = await findLoginFields(session, input);
+    passwordName = fields.password_name;
     if (fields.username === "" || fields.password === "") {
       waitReason = "login_fields_not_found";
+    } else if (fields.unsafe_get) {
+      waitReason = "unsafe_get_form";
     } else {
+      let leaked = false;
+      detachLeakGuard = attachPasswordUrlGuard(session, input.password!, passwordName, () => {
+        leaked = true;
+      });
       await executeAction(
         session,
         { type: "fill", selector: fields.username, text: input.username! },
         10_000,
       );
+      credentialsUsed = true;
       await executeAction(
         session,
         { type: "fill", selector: fields.password, text: input.password! },
@@ -92,37 +103,42 @@ export async function runLogin(session: SessionInternals, input: MaloLoginInput)
       } else {
         beforeSubmit = await sampleLoginState(session, input);
         await executeAction(session, { type: "click", selector: fields.submit }, 10_000);
+        if (leaked) waitReason = "unsafe_get_form";
       }
-    }
-    if (waitReason !== "login_fields_not_found" && waitReason !== "submit_button_not_found") {
-      const waited = await waitForLogin(session, input, initialUrl, timeoutMs, beforeSubmit);
-      attempts = waited.attempts;
-      waitReason = waited.reason;
+      if (waitReason !== "submit_button_not_found" && waitReason !== "unsafe_get_form") {
+        const waited = await waitForLogin(session, input, initialUrl, timeoutMs, beforeSubmit, () => leaked);
+        attempts = waited.attempts;
+        waitReason = leaked ? "unsafe_get_form" : waited.reason;
+      }
     }
   } catch (error) {
     if (isDemoError(error) && error.code === "E_SESSION_NOT_FOUND") throw error;
     waitReason = error instanceof Error ? error.message : String(error);
     session.record("login.action_error", { reason: waitReason });
+  } finally {
+    detachLeakGuard();
   }
 
   const ok = waitReason === "success";
   const observation = await observePage(session, "light", 2_000).catch(() => fallbackObservation(session));
+  const safeUrl = scrubPasswordFromUrl(observation.url, input.password!, passwordName);
+  const safeObservation = safeUrl === observation.url ? observation : { ...observation, url: safeUrl };
   session.record("login.finished", {
     mode: "password",
     ok,
     reason: waitReason,
-    final_url: observation.url,
+    final_url: safeUrl,
   });
   return {
     mode: "password",
     ok,
     reason: waitReason,
     profile: session.profile,
-    final_url: observation.url,
-    title: observation.title,
-    credentials_used: true,
+    final_url: safeUrl,
+    title: safeObservation.title,
+    credentials_used: credentialsUsed,
     attempts,
-    observation,
+    observation: safeObservation,
   };
 }
 
@@ -158,33 +174,72 @@ async function assertSelectorsParse(session: SessionInternals, input: MaloLoginI
   }
 }
 
+export type ResolvedLoginFields = {
+  username: string;
+  password: string;
+  submit: string;
+  password_name?: string;
+  unsafe_get?: boolean;
+};
+
 export async function findLoginFields(
   session: SessionInternals,
   input: MaloLoginInput,
-): Promise<{ username: string; password: string; submit: string }> {
+): Promise<ResolvedLoginFields> {
   return session.driver.evaluate(`(() => {
     const visible = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
       const style = getComputedStyle(el);
       const rect = el.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
     };
-    const selectorFor = (el) => {
-      if (el.getAttribute("data-demo-id")) return '[data-demo-id="' + CSS.escape(el.getAttribute("data-demo-id")) + '"]';
-      if (el.id) return "#" + CSS.escape(el.id);
-      const name = el.getAttribute("name");
-      if (name) return el.tagName.toLowerCase() + '[name="' + CSS.escape(name) + '"]';
-      const autocomplete = el.getAttribute("autocomplete");
-      if (autocomplete) return el.tagName.toLowerCase() + '[autocomplete="' + CSS.escape(autocomplete) + '"]';
-      return el.tagName.toLowerCase();
-    };
-    const pick = (selectors) => {
-      for (const selector of selectors) {
-        const el = document.querySelector(selector);
-        if (el && visible(el)) return selectorFor(el);
+    const pathFor = (el) => {
+      const parts = [];
+      let node = el;
+      while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement) {
+        let part = node.tagName.toLowerCase();
+        const parent = node.parentElement;
+        if (parent && parent.children) {
+          const same = Array.from(parent.children).filter((child) => child.tagName === node.tagName);
+          if (same.length > 1) part += ":nth-of-type(" + (same.indexOf(node) + 1) + ")";
+        }
+        parts.unshift(part);
+        node = parent;
       }
-      return "";
+      return parts.length > 0 ? parts.join(" > ") : el.tagName.toLowerCase();
     };
-    const username = ${JSON.stringify(input.username_selector ?? "")} || pick([
+    const selectorFor = (el) => {
+      if (!el) return "";
+      const candidates = [];
+      if (el.getAttribute("data-demo-id")) candidates.push('[data-demo-id="' + CSS.escape(el.getAttribute("data-demo-id")) + '"]');
+      if (el.id) candidates.push("#" + CSS.escape(el.id));
+      const tag = el.tagName.toLowerCase();
+      const name = el.getAttribute("name");
+      if (name) candidates.push(tag + '[name="' + CSS.escape(name) + '"]');
+      const autocomplete = el.getAttribute("autocomplete");
+      if (autocomplete) candidates.push(tag + '[autocomplete="' + CSS.escape(autocomplete) + '"]');
+      const type = el.getAttribute("type");
+      if (type) candidates.push(tag + '[type="' + CSS.escape(type) + '"]');
+      for (const candidate of candidates) {
+        if (document.querySelector(candidate) === el) return candidate;
+      }
+      return pathFor(el);
+    };
+    const pickEl = (selectors) => {
+      for (const selector of selectors) {
+        for (const el of document.querySelectorAll(selector)) {
+          if (visible(el)) return el;
+        }
+      }
+      return null;
+    };
+    const givenUser = ${JSON.stringify(input.username_selector ?? "")};
+    const givenPass = ${JSON.stringify(input.password_selector ?? "")};
+    const givenSubmit = ${JSON.stringify(input.submit_selector ?? "")};
+    const username = givenUser || "";
+    const password = givenPass || "";
+    const submit = givenSubmit || "";
+    const userEl = username ? document.querySelector(username) : pickEl([
       'input[autocomplete="username"]',
       'input[type="email"]',
       'input[name*="user" i]',
@@ -194,13 +249,117 @@ export async function findLoginFields(
       'input[id*="account" i]',
       'input[type="text"]'
     ]);
-    const password = ${JSON.stringify(input.password_selector ?? "")} || pick(['input[type="password"]']);
+    const passEl = password ? document.querySelector(password) : pickEl(['input[type="password"]']);
     const buttons = Array.from(document.querySelectorAll('button,input[type="submit"],[role="button"]'))
       .filter(visible);
     const named = buttons.find((el) => /登录|登入|sign in|log in|submit/i.test(el.innerText || el.value || ""));
-    const submit = ${JSON.stringify(input.submit_selector ?? "")} || (named ? selectorFor(named) : (buttons[0] ? selectorFor(buttons[0]) : ""));
-    return { username, password, submit };
+    const submitEl = submit ? document.querySelector(submit) : (named || buttons[0] || null);
+    const resolvedUser = username || (userEl ? selectorFor(userEl) : "");
+    const resolvedPass = password || (passEl ? selectorFor(passEl) : "");
+    const resolvedSubmit = submit || (submitEl ? selectorFor(submitEl) : "");
+    const password_name = passEl && passEl.getAttribute ? (passEl.getAttribute("name") || "") : "";
+    const form =
+      (submitEl && submitEl.form) ||
+      (passEl && passEl.form) ||
+      (passEl && passEl.closest ? passEl.closest("form") : null);
+    const btnMethod = submitEl && submitEl.getAttribute ? (submitEl.getAttribute("formmethod") || "").trim() : "";
+    const formMethod = form && form.getAttribute ? (form.getAttribute("method") || "").trim() : "";
+    const explicitMethod = btnMethod !== "" ? btnMethod : formMethod;
+    const unsafe_get = password_name !== "" && explicitMethod.toLowerCase() === "get";
+    return { username: resolvedUser, password: resolvedPass, submit: resolvedSubmit, password_name, unsafe_get };
   })()`);
+}
+
+function passwordVariants(password: string): string[] {
+  const encoded = encodeURIComponent(password);
+  const plusEncoded = encoded.replace(/%20/g, "+");
+  return [...new Set([password, encoded, plusEncoded])].filter((item) => item !== "");
+}
+
+function scrubVariants(text: string, variants: readonly string[]): string {
+  let out = text;
+  for (const variant of variants) out = out.replaceAll(variant, "[redacted]");
+  return out;
+}
+
+export function urlCarriesPassword(rawUrl: string, password: string, passwordName?: string): boolean {
+  if (!rawUrl || !password) return false;
+  const variants = passwordVariants(password);
+  try {
+    const parsed = new URL(rawUrl);
+    for (const [key, value] of parsed.searchParams.entries()) {
+      if (value === password || value.includes(password) || (passwordName && key === passwordName && value !== "")) {
+        return true;
+      }
+    }
+    return variants.some(
+      (v) => parsed.hash.includes(v) || parsed.pathname.includes(v) || (v.length >= 4 && parsed.search.includes(v)),
+    );
+  } catch {
+    return variants.some((v) => rawUrl.includes(v));
+  }
+}
+
+export function scrubPasswordFromUrl(rawUrl: string, password: string, passwordName?: string): string {
+  if (!rawUrl || !password) return rawUrl;
+  const variants = passwordVariants(password);
+  try {
+    const parsed = new URL(rawUrl);
+    let touched = false;
+    for (const [key, value] of [...parsed.searchParams.entries()]) {
+      if (value === password || value.includes(password) || (passwordName && key === passwordName && value !== "")) {
+        parsed.searchParams.set(key, "[redacted]");
+        touched = true;
+      }
+    }
+    const scrubbedPath = scrubVariants(parsed.pathname, variants);
+    if (scrubbedPath !== parsed.pathname) {
+      parsed.pathname = scrubbedPath;
+      touched = true;
+    }
+    const scrubbedHash = scrubVariants(parsed.hash, variants);
+    if (scrubbedHash !== parsed.hash) {
+      parsed.hash = scrubbedHash;
+      touched = true;
+    }
+    const serialized = touched ? parsed.toString() : rawUrl;
+    return scrubVariants(serialized, variants);
+  } catch {
+    return scrubVariants(rawUrl, variants);
+  }
+}
+
+function attachPasswordUrlGuard(
+  session: SessionInternals,
+  password: string,
+  passwordName: string | undefined,
+  onBlocked: () => void,
+): () => void {
+  const wc = session.stage.view.webContents as unknown as {
+    on?: (event: string, listener: (event: { preventDefault(): void }, target: string) => void) => void;
+    off?: (event: string, listener: (event: { preventDefault(): void }, target: string) => void) => void;
+    removeListener?: (event: string, listener: (event: { preventDefault(): void }, target: string) => void) => void;
+  };
+  if (typeof wc?.on !== "function") return () => undefined;
+  const check = (kind: "navigation.blocked" | "navigation.redirect_blocked") =>
+    (event: { preventDefault(): void }, target: string) => {
+      if (!urlCarriesPassword(target, password, passwordName)) return;
+      event.preventDefault();
+      onBlocked();
+      session.record(kind, {
+        target: scrubPasswordFromUrl(target, password, passwordName),
+        reason: "GET 表单提交会把密码带进 URL，已拦截",
+      });
+    };
+  const onNavigate = check("navigation.blocked");
+  const onRedirect = check("navigation.redirect_blocked");
+  wc.on("will-navigate", onNavigate);
+  wc.on("will-redirect", onRedirect);
+  const detach = wc.off?.bind(wc) ?? wc.removeListener?.bind(wc);
+  return () => {
+    detach?.("will-navigate", onNavigate);
+    detach?.("will-redirect", onRedirect);
+  };
 }
 
 type LoginSample = {
@@ -222,15 +381,22 @@ const ERROR_TEXT_PATTERN =
 
 function loginSampleScript(input: MaloLoginInput): string {
   return `(() => {
+    const visible = (el) => {
+      if (!el || !el.getBoundingClientRect) return false;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+    };
     const text = (document.body && document.body.innerText ? document.body.innerText : "").slice(0, 4000);
     const error_texts = [];
     for (const match of text.matchAll(/${ERROR_TEXT_PATTERN.source}/gi)) {
       if (!error_texts.includes(match[0])) error_texts.push(match[0]);
     }
+    const successEl = ${input.success_selector ? `document.querySelector(${JSON.stringify(input.success_selector)})` : "null"};
     return {
       url: location.href,
       has_password: !!document.querySelector('input[type="password"]'),
-      success: ${input.success_selector ? `!!document.querySelector(${JSON.stringify(input.success_selector)})` : "false"},
+      success: visible(successEl),
       error_selector: ${input.error_selector ? `!!document.querySelector(${JSON.stringify(input.error_selector)})` : "false"},
       error_texts,
       time_origin: performance.timeOrigin,
@@ -275,6 +441,7 @@ export async function waitForLogin(
   initialUrl: string,
   timeoutMs: number,
   beforeSubmit: LoginSample | null,
+  aborted?: () => boolean,
 ): Promise<{ attempts: number; reason: string }> {
   const deadline = Date.now() + timeoutMs;
   let attempts = 0;
@@ -282,8 +449,10 @@ export async function waitForLogin(
   let lastError = beforeSubmit ? errorOf(beforeSubmit) : null;
   while (Date.now() < deadline) {
     session.assertOpen();
+    if (aborted?.()) return { attempts, reason: "unsafe_get_form" };
     attempts += 1;
     const state = await sampleLoginState(session, input);
+    if (aborted?.()) return { attempts, reason: "unsafe_get_form" };
     if (state) {
       const error = errorOf(state);
       // 文档换新后同一句还在、登录表单也还在，说明是这次提交重新渲染出的报错

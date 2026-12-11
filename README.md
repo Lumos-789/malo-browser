@@ -11,7 +11,7 @@ the scripted web demo tool it grew out of: a Stage (what the audience sees) and 
 Recorder (fixed-spec capture) that split a web demo without forking the browser engine,
 with scene scripts, a Director console and a loopback control API on top.
 
-This is a working prototype (0.4.3): hidden recording, physical CDP input, an overlay,
+This is a working prototype (0.5.0): hidden recording, physical CDP input, an overlay,
 1080p30 output, evidence files, a minimal `.app`, and the
 [agent runtime](#malo-browser-agent-runtime).
 
@@ -63,7 +63,7 @@ DSH needs the **prebuilt** bundle (installing straight from the git repo lacks c
 `out/` files). Every Release ships `malo-browser-<version>-dsh.tgz`:
 
 ```bash
-dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v0.4.3/malo-browser-0.4.3-dsh.tgz
+dsh plugin --profile web add https://github.com/Lumos-789/malo-browser/releases/download/v0.5.0/malo-browser-0.5.0-dsh.tgz
 ```
 
 ### Requirements

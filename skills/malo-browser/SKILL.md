@@ -81,10 +81,14 @@ grace instead, so close it yourself), then `POST /v1/sessions` on the lease endp
 
 How to drive a page well:
 
-- Read with `snapshot` (pass `sections` to get only the lists you need) and `extract` for
-  targeted reads. `interactive[].rect` and `extract mode=rect` give the element center as
-  `x`/`y`, ready for `click` / `drag`. Role-based widgets (tabs, options, switches) are in
-  `widgets`.
+- Read with `snapshot` (pass `sections` to get only the lists you need; `max_total_chars`
+  defaults to `32000` across all sections and nested iframes, setting `total_truncated: true`
+  when trimmed) and `extract` for targeted reads. `interactive[].rect` and `extract mode=rect`
+  give the element center as `x`/`y`, ready for `click` / `drag`. Role-based widgets (tabs,
+  options, switches) are in `widgets`.
+- Every action tool accepts `observe: false` (default `true`) to skip its post-action light
+  observation (`observation: null`); `run_steps` accepts `observe_steps: false` (default
+  `true`) to skip intermediate action observations while still observing on the final step.
 - `frames` lists every visible iframe with an index; its `content` is a nested snapshot.
   Pass `frame: <index>` to `click`, `fill`, `extract`, `assert` and the other page tools to
   act inside one — same-origin, cross-origin and nested iframes all work. If the index is
@@ -99,10 +103,17 @@ How to drive a page well:
   else is a 400 naming the path, never an empty upload.
 - `login` needs `username` and `password`; its `*_selector` arguments are checked for
   valid CSS syntax before anything is typed (a malformed one is a 400 naming the field).
-  Only an error that shows up after the submit counts as this attempt's `login_error`, so
-  retrying on the same page after a failed attempt works; an error message the page never
-  clears in place is reported when `timeout_ms` runs out. For a single-page app that only
-  hides the form, pass `success_selector` or `success_url_contains`.
+  Forms that would serialize the password into a GET query string are refused or blocked
+  before navigation commits (`reason: "unsafe_get_form"`), and `credentials_used` is `false`
+  whenever no credentials were entered. Only an error that shows up after the submit counts
+  as this attempt's `login_error`, so retrying on the same page after a failed attempt works;
+  an error message the page never clears in place is reported when `timeout_ms` runs out. For
+  a single-page app that only hides the form, pass `success_selector` (must become visible)
+  or `success_url_contains`.
+- Preflight configured outside-git accounts or daemon status without touching secrets via
+  `python3 clients/python/malo_client.py accounts --json` and
+  `python3 clients/python/malo_client.py status --json`. When cold-starting an isolated
+  `broker_file`, pass `daemon_port=<port>` to `ensure_daemon` / `acquire_lease` / `open_session`.
 - `assert` returns HTTP 200 with the verdict on `result.ok`; read `result.checks` for
   expected/actual. `run_steps` batches tools and writes a report. Unknown tool arguments
   are rejected with 400 `E_BAD_REQUEST` instead of silently ignored.

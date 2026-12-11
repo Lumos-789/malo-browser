@@ -222,6 +222,8 @@ export type MaloSnapshot = {
   frames_error?: string;
   /** 有 iframe 因为超出 max_frames 没读到内容。 */
   frames_truncated?: boolean;
+  /** 整份快照触及 max_total_chars 总预算被裁剪时为 true。 */
+  total_truncated?: boolean;
   dialogs: Array<{ text: string; selector: string }>;
   messages: Array<{ text: string; selector: string }>;
   truncated: Record<string, boolean>;
@@ -348,7 +350,12 @@ export type FrameTarget = {
   frame_url?: string;
 };
 
-export type MaloClickAction = FrameTarget & {
+export type ActionOptions = {
+  /** 默认 true：动作完成后附带一次轻量页面观测；多步操作设为 false 省耗时与上下文。 */
+  observe?: boolean;
+};
+
+export type MaloClickAction = FrameTarget & ActionOptions & {
   type: "click";
   selector?: string;
   /** 按可见文本定位（子串匹配、取最内层可见元素）；与 selector 同给时 selector 是搜索范围 */
@@ -361,7 +368,7 @@ export type MaloClickAction = FrameTarget & {
   click_count?: number;
 };
 
-export type MaloFillAction = FrameTarget & {
+export type MaloFillAction = FrameTarget & ActionOptions & {
   type: "fill";
   selector: string;
   text: string;
@@ -370,7 +377,7 @@ export type MaloFillAction = FrameTarget & {
   verify?: boolean;
 };
 
-export type MaloDragAction = {
+export type MaloDragAction = ActionOptions & {
   type: "drag";
   from_x: number;
   from_y: number;
@@ -380,19 +387,19 @@ export type MaloDragAction = {
   steps?: number;
 };
 
-export type MaloUploadFileAction = {
+export type MaloUploadFileAction = FrameTarget & ActionOptions & {
   type: "upload_file";
   selector: string;
   files: string[];
 };
 
-export type MaloPressAction = {
+export type MaloPressAction = ActionOptions & {
   type: "press";
   key: string;
   modifiers?: number;
 };
 
-export type MaloScrollAction = FrameTarget & {
+export type MaloScrollAction = FrameTarget & ActionOptions & {
   type: "scroll";
   dx?: number;
   dy?: number;
@@ -401,43 +408,43 @@ export type MaloScrollAction = FrameTarget & {
   y?: number;
 };
 
-export type MaloTypeAction = {
+export type MaloTypeAction = ActionOptions & {
   type: "type";
   text: string;
   /** 每个字符之间的间隔毫秒数，0-1000。 */
   delay_ms?: number;
 };
 
-export type MaloHoverAction = FrameTarget & {
+export type MaloHoverAction = FrameTarget & ActionOptions & {
   type: "hover";
   selector?: string;
   x?: number;
   y?: number;
 };
 
-export type MaloSelectAction = FrameTarget & {
+export type MaloSelectAction = FrameTarget & ActionOptions & {
   type: "select";
   selector: string;
   value?: string;
   label?: string;
 };
 
-export type MaloFocusAction = FrameTarget & {
+export type MaloFocusAction = FrameTarget & ActionOptions & {
   type: "focus";
   selector: string;
 };
 
-export type MaloHistoryAction = {
+export type MaloHistoryAction = ActionOptions & {
   type: "history";
   action: "back" | "forward" | "reload";
 };
 
-export type MaloScrollIntoViewAction = FrameTarget & {
+export type MaloScrollIntoViewAction = FrameTarget & ActionOptions & {
   type: "scroll_into_view";
   selector: string;
 };
 
-export type MaloWaitAction = FrameTarget & {
+export type MaloWaitAction = FrameTarget & ActionOptions & {
   type: "wait_for";
   selector?: string;
   text?: string;
@@ -445,7 +452,7 @@ export type MaloWaitAction = FrameTarget & {
   timeout_ms?: number;
 };
 
-export type MaloSleepAction = {
+export type MaloSleepAction = ActionOptions & {
   type: "sleep";
   ms: number;
 };
@@ -475,7 +482,7 @@ export type MaloPopupInfo = {
 export type MaloActionResult = {
   action: MaloAction["type"];
   detail: string;
-  observation: MaloLightObservation;
+  observation: MaloLightObservation | null;
   popup?: MaloPopupInfo;
 };
 

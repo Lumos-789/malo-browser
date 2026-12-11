@@ -33,11 +33,11 @@ async function startDaemon(overrides: Partial<MaloDaemonOptions> = {}): Promise<
   const dataDir = await mkdtemp(path.join(tmpdir(), "malo-daemon-holder-"));
   dirs.push(dataDir);
   const brokerPort = await freePort();
-  // 系统给的临时端口是连号的：租约池要避开 broker 端口，否则 daemon 拒绝启动
+  // 系统给的临时端口是连号的：租约池要避开 broker 端口且不能越过 65535
   let leaseBase = await freePort();
-  for (let attempt = 0; brokerPort >= leaseBase && brokerPort <= leaseBase + 3; attempt += 1) {
+  for (let attempt = 0; leaseBase > 65532 || (brokerPort >= leaseBase && brokerPort <= leaseBase + 3); attempt += 1) {
     if (attempt > 20) throw new Error("找不到与 broker 端口不相交的租约端口池");
-    leaseBase += 4;
+    leaseBase = leaseBase > 65528 ? await freePort() : leaseBase + 4;
   }
   const daemon = await launchMaloDaemon({
     brokerPort,

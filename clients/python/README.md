@@ -33,8 +33,10 @@ with acquire_lease("my-agent") as lease:
   the process is tracked.
 - **Timeouts follow the daemon.** `session.call` waits as long as the daemon may
   take for that tool (`login`, `navigate`, `wait_for`, `assert`, `sleep` and
-  `run_steps` follow their requested durations plus headroom). A
-  read timeout is reported as a timeout, not as "cannot connect".
+  `run_steps` follow their requested durations plus headroom, with a 130 s base
+  timeout so maximum 120 s daemon waits finish cleanly before the client socket
+  times out). Cold-start readiness polling uses adaptive backoff (`0.1s` → `0.25s`
+  → `0.5s`). A read timeout is reported as a timeout, not as "cannot connect".
 - **Debug port is opt-in and unauthenticated.** Pass `debug_port=` to
   `open_session` / `ensure_daemon` only when a Playwright `connect_over_cdp`
   workflow needs it. Any local process that reaches that port can drive every
@@ -42,21 +44,23 @@ with acquire_lease("my-agent") as lease:
 - **Version skew.** When the repo is newer than the running daemon and the
   daemon has no leases, `ensure_daemon` restarts it so the new build takes
   effect; while leases exist it refuses and names the agents that hold them.
-- **Daemon flags.** `daemon_args=[...]` or the `MALO_DAEMON_ARGS` environment
-  variable add flags at cold start (for example `--proxy-server=...`); an
-  already running daemon is reused as is. `--mode`, `--data-dir` and
-  `--daemon-port` are managed by the client and are refused with a
-  `ValueError` when passed this way (`--data-dir` is the directory
-  `broker_file` lives in).
+- **Daemon flags and isolated `broker_file` cold starts.** `daemon_args=[...]` or
+  the `MALO_DAEMON_ARGS` environment variable add flags at cold start (for example
+  `--proxy-server=...`); an already running daemon is reused as is. `--mode`,
+  `--data-dir` and `--daemon-port` are managed by the client and are refused with a
+  `ValueError` when passed via `daemon_args`. When pointing `broker_file=` at an
+  isolated data directory where no daemon is running yet, pass `daemon_port=<port>`
+  to `ensure_daemon` / `acquire_lease` / `open_session` (or start that daemon manually
+  first); omitting `daemon_port` on a fresh custom `broker_file` fails loud instead
+  of silently hijacking default port `7410`.
+- **Zero-secret account & daemon preflight CLI.** `list_accounts(accounts_dir=None)`
+  and `python3 clients/python/malo_client.py accounts --json` validate configured
+  outside-git account files (`MALO_BROWSER_ACCOUNTS` / `MALO_ACCOUNTS_DIR` /
+  `~/.config/malo-browser/accounts.json`) and report account IDs, origins, domains,
+  profile names and `has_username` / `has_password` booleans without ever reading or
+  printing secret values. `python3 clients/python/malo_client.py status --json`
+  inspects the running daemon without spawning one or exposing tokens.
 - **Import scope is explicit.** `import_profile_login` requires `domains`.
-- The library logs to stderr. `broker_file=` points the client at another data
-  directory's daemon. Start that daemon by hand first, with its own port (see
-  "每个消费方用独立 data-dir" in `docs/malo-browser.md`): the client finds a daemon
-  through its broker file and, when it has to spawn one itself, only uses the default
-  port (or the port that same broker file last recorded). If the broker file carries
-  no token while its port is already taken — usually the shared daemon — the client
-  refuses: it never adopts that daemon and cannot start a separate one on another
-  port itself.
 - **Spawning names what is missing.** The `electron` npm package downloads its binary on
   first `require`, not on `npm install`, and the client reads
   `node_modules/electron/path.txt` directly. Each missing piece is reported with the
